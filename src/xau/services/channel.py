@@ -26,8 +26,6 @@ from xau.calc.fimathe.result import JsonObject
 from xau.calc.flow import adx_state
 from xau.calc.trend import double_ema_direction, trend_state
 from xau.calc.types import MISSING, Bar, Missing, Timeframe
-from xau.calc.volatility import atr_ratio_20, trigger_body_to_atr, volatility_regime
-from xau.calc.volume import volume_state
 from xau.jsonutil import ApiError
 from xau.services.bars_repo import (
     QuoteSnapshot,
@@ -150,20 +148,7 @@ def load_market(
         values = atr(bars, period, method)
         trend[tf.value.lower()] = trend_state(bars, values)
         if dossier and tf in (Timeframe.H1, Timeframe.H4):
-            # Each comparison uses its own closed candles and the configured ATR method.
-            ratio = atr_ratio_20(values)
-            volume = volume_state(bars)
-            last_atr = values[-1] if values else None
-            trend[tf.value.lower()].update(
-                adx=adx_state(bars),
-                rvol_20=volume["rvol_20"],
-                volume_regime=volume["volume_regime"],
-                atr_ratio_20=ratio,
-                volatility_regime=volatility_regime(ratio),
-                body_atr=(
-                    trigger_body_to_atr(bars[-1], last_atr) if bars and last_atr is not None else MISSING
-                ),
-            )
+            trend[tf.value.lower()]["adx"] = adx_state(bars)
         if dossier and tf == Timeframe.H1:
             trend["h1"]["double_ema_direction"] = double_ema_direction(bars)
         if tf == Timeframe.H1 and values and values[-1] is not None:

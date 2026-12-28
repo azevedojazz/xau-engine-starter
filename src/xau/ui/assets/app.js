@@ -1341,9 +1341,10 @@ function meters(rvol, ratio, adx, body) {
     $("diMeter").replaceChildren(rect("positive", 0, split, 6), rect("negative", split, 200 - split, 6));
   }
 
-  const bodyTone = impulseTone(body);
+  const bodyTone = body < 0.4 ? "weak" : body > 0.6 ? "positive" : "blue";
   $("bodyRatio").textContent = rate(body);
-  $("bodyRegime").textContent = impulseLabel(body);
+  $("bodyRegime").textContent = Number.isFinite(body)
+    ? { weak: "Indeciso", blue: "Moderado", positive: "Firme" }[bodyTone] : "";
   tickMeter("bodyMeter", body, bodyTone, 120);
 }
 
@@ -1452,45 +1453,32 @@ function h1Reading(o) {
 }
 
 const adxLabel = value => !Number.isFinite(value) ? "" : value < 20 ? "Lateral" : value > 30 ? "Forte" : "Moderado";
-const impulseTone = body => body < 0.4 ? "weak" : body > 0.6 ? "positive" : "blue";
-const impulseLabel = body => Number.isFinite(body)
-  ? { weak: "Indeciso", blue: "Moderado", positive: "Firme" }[impulseTone(body)] : "";
-
-function comparisonRows(data) {
-  const readings = data?.observation?.strength;
-  const boxes = ["volumePeriods", "atrPeriods", "adxPeriods", "bodyPeriods"].map($);
-  for (const box of boxes) box.replaceChildren();
+function adxPeriods(readings) {
+  const box = $("adxPeriods");
+  box.replaceChildren();
   if (!readings) return;
   const sides = new Set();
   for (const tf of ["m15", "h1", "h4"]) {
     const r = readings[tf];
-    if (r?.status === "ok" && ["buy", "sell"].includes(r.direction)) sides.add(r.direction);
+    const valid = r?.status === "ok" && known(r.close_utc) &&
+      [r.adx, r.plus_di, r.minus_di].every(Number.isFinite);
+    if (valid && ["buy", "sell"].includes(r.direction)) sides.add(r.direction);
     if (tf === "m15") continue;
-    const t = data.trend?.[tf];
-    // A fresh candle can have enough history for RVOL but not yet for ADX or ATR ratio.
-    const fresh = known(r?.close_utc) && r.status !== "stale";
     const time = known(r?.close_utc) ? brt(r.close_utc) + " BRT" : "";
-    function add(box, value, display, label, extra = "", tone = "") {
-      const line = node("div", "", "period-line");
-      line.append(node("b", tf.toUpperCase()));
-      if (fresh && Number.isFinite(value)) {
-        line.append(node("b", display), node("span", label, tone), node("small", time));
-        if (extra) line.append(node("small", extra));
-      } else {
-        line.append(node("span", r?.status === "stale" ? "Vela desatualizada" : "Sem dados", "period-note"));
-        if (time) line.append(node("small", time));
-      }
-      box.append(line);
+    const line = node("div", "", "period-line");
+    line.append(node("b", tf.toUpperCase()));
+    if (valid) {
+      const bias = r.direction === "buy" ? "Compra" : r.direction === "sell" ? "Venda" : "Neutra";
+      const tone = r.direction === "buy" ? "positive" : r.direction === "sell" ? "negative" : "";
+      line.append(node("b", price(r.adx) + " · " + adxLabel(r.adx)), node("span", bias, tone),
+        node("small", time), node("small", "+DI " + price(r.plus_di) + " · −DI " + price(r.minus_di)));
+    } else {
+      line.append(node("span", r?.status === "stale" ? "Vela desatualizada" : "Sem dados", "period-note"));
+      if (time) line.append(node("small", time));
     }
-    add(boxes[0], t?.rvol_20, ratioText(t?.rvol_20), volumes[t?.volume_regime] ?? "");
-    add(boxes[1], t?.atr_ratio_20, ratioText(t?.atr_ratio_20), volatility[t?.volatility_regime] ?? "");
-    const bias = r?.direction === "buy" ? "Compra" : r?.direction === "sell" ? "Venda" : "Neutra";
-    add(boxes[2], r?.adx, price(r?.adx) + " · " + adxLabel(r?.adx), bias,
-      "+DI " + price(r?.plus_di) + " · −DI " + price(r?.minus_di),
-      r?.direction === "buy" ? "positive" : r?.direction === "sell" ? "negative" : "");
-    add(boxes[3], t?.body_atr, rate(t?.body_atr), impulseLabel(t?.body_atr));
+    box.append(line);
   }
-  if (sides.size > 1) $("adxPeriods").append(node("small", "Pressões divergentes entre períodos", "gold"));
+  if (sides.size > 1) box.append(node("small", "Pressões divergentes entre períodos", "gold"));
 }
 
 function strengthPanel(readings) {
@@ -1557,7 +1545,7 @@ function experimentalReference(id, range, flags, key) {
 function cards(data) {
   const o = data?.observation;
   breakoutFacts("breakoutFacts", o);
-  comparisonRows(data);
+  adxPeriods(o?.strength);
   $("breakout").hidden = !o?.filters;
   $("doubleH1").textContent = o?.filters ? h1Reading(o) : "";
   experimentalReference("volumeRef", "≥ 0,80×", o?.filters, "rvol");

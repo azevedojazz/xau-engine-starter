@@ -64,20 +64,15 @@ com menos de `calib_min_sample` mantidas, mesmo quando há médias descritivas.
 
 ### Força por período
 
-O M15 continua sendo o período de execução. O painel e o Diário mostram
+O M15 continua sendo o período de execução. Apenas o cartão de ADX compara
+M15, H1 e H4. RVOL, ATR relativo e corpo/ATR permanecem no M15.
+O painel e o Diário mostram
 `observation.strength` em M15, H1 e H4. Cada linha usa a última vela fechada
 do próprio período na mesma fonte e exibe o horário de fechamento em BRT.
 O ADX de Wilder (14) mede a força. A pressão é compradora se +DI > −DI,
 vendedora se −DI > +DI e neutra no empate, usando as duas casas exibidas.
 As leituras podem divergir entre períodos ou das médias móveis. Nenhuma
 divergência muda o gate, as saídas ou a gestão.
-
-Os cartões de RVOL, ATR relativo, ADX e corpo/ATR mantêm o M15 em destaque.
-Cada cartão compara H1 e H4 abaixo da escala, com as velas fechadas da própria
-série. Os dados vêm de `trend.h1` e `trend.h4`. O corpo M15 pode se referir
-ao gatilho identificado no cartão. Em H1 e H4 vale sempre a última vela fechada.
-As faixas experimentais continuam exclusivas do M15. Histórico insuficiente
-para um indicador não oculta os demais.
 
 O cálculo exige pelo menos 28 velas. Um fechamento com idade de um período
 inteiro ou mais no instante do dossiê é marcado como desatualizado. Horário
