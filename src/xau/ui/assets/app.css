@@ -8,7 +8,7 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #050817; --panel: #0e1420; --surface: rgba(9, 12, 22, 0.72); --ink: #edf3fb; --muted: #a4b4c8;
+  --bg: #050817; --panel: #0e1420; --surface: rgba(9, 12, 22, 0.86); --ink: #edf3fb; --muted: #a4b4c8;
   --line: rgba(141, 176, 255, 0.12); --accent: #73b6ff; --positive: #55dcb1; --negative: #ff8994;
   --gold: #f2bd67; --zone: #7faeff; --vwap: #c99af7;
   --up: #33c3a6; --down: #ef6875; --quiet: #39485c; --normal: #7188a3;
@@ -53,7 +53,7 @@ button, select, input {
 }
 button, summary, select, .legend label, input[type="checkbox"] { cursor: pointer }
 button, summary { font-weight: 500 }
-:root[data-theme="dark"] :is(.panel, details, button:not(:active)) { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06) }
+:where(:root[data-theme="dark"]) :is(.panel, details, button:where(:not(:active))) { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06) }
 button:hover:enabled, select:hover { border-color: var(--accent) }
 button:active:enabled { box-shadow: inset 0 0 0 2px currentColor }
 summary:hover { color: var(--accent) }
@@ -196,8 +196,10 @@ body.chart-expanded { overflow: hidden }
 #spark path { fill: none; stroke: var(--accent); stroke-width: 2 }
 #volumeMeter, #atrMeter, #bodyMeter { margin-top: 4px }
 .direction { justify-content: space-between; gap: 4px; font-size: 12px }
-.body-scale span:nth-child(2) { position: absolute; left: 60%; transform: translateX(-50%) }
 .scale { position: relative; display: flex; justify-content: space-between; font-size: 12px }
+.scale span:nth-child(2) { position: absolute; left: 50%; transform: translateX(-50%) }
+#atrMeter ~ .scale span:nth-child(2) { left: 51.25% }
+.body-scale span:nth-child(2) { left: 60% }
 details { padding-block: 0; margin-bottom: 8px; border-radius: 8px }
 summary { padding-block: 12px }
 summary::marker { color: var(--muted) }
@@ -335,6 +337,9 @@ footer { padding: 20px 0 32px; line-height: 2 }
   #contextGrid h3 { font-size: 13px }
   .criterion-body { grid-column: 1 / -1 }
 }
+@media (max-width: 480px) {
+  #opSummary { order: 1; flex-basis: 100%; background: transparent; padding: 0 }
+}
 .answers { display: grid; font-size: 13px; gap: 14px; margin-top: 12px }
 .answers > div { align-items: center; gap: 6px; justify-content: space-between }
 .answers label, #record label { color: var(--muted) }
@@ -375,11 +380,11 @@ footer { padding: 20px 0 32px; line-height: 2 }
 :root[data-theme="dark"] .cards > .panel:has(.indicator-head) {
   --panel: #121824; --line: #2a3240; --muted: #adb8ca;
 }
-.indicator-head { display: flex; align-items: center; gap: 8px; margin-top: -4px }
+.indicator-head { display: flex; align-items: center; gap: 8px; margin: -4px -8px 0 0 }
 .indicator-head h2 { color: var(--ink); font-weight: 600 }
 .indicator-head small { margin-left: auto; font-size: 12px }
 .indicator-head button {
-  display: grid; place-items: center; width: 40px; padding: 0; margin: 0 -12px 0 -8px;
+  display: grid; place-items: center; flex: 0 0 40px; padding: 0; margin-left: -4px;
   border: 0; background: transparent; color: var(--muted); box-shadow: none;
 }
 .indicator-head button:is(:hover, [aria-expanded="true"]) { color: var(--accent) }
@@ -389,7 +394,21 @@ footer { padding: 20px 0 32px; line-height: 2 }
 .indicator-help { font-size: 13px; color: var(--muted); margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line) }
 .indicator-help b, #diReadings > div:nth-child(odd) { display: block; margin-top: 4px; font-weight: 500 }
 .indicator-help b:empty { display: none }
-.cards .reference-band { fill: none; stroke: var(--accent); stroke-width: 1.2 }
+/* Bandas experimentais na escala de 0 a 2×, separadas das cores de regime. */
+.reference-band {
+  display: grid; grid-template-columns: 40% 30% 30%; align-items: center;
+  color: var(--muted); font-size: 12px; line-height: 16px; margin-top: -4px;
+}
+.reference-band span:first-child { justify-self: end; padding-right: 6px }
+.reference-band span + span { padding-left: 6px }
+.reference-band::before {
+  content: ""; grid-area: 1 / 2; height: 5px; border: 1.5px solid; border-top: 0;
+}
+.reference-band.minimum::before { grid-column: 2 / -1; border-right: 0; margin-right: 2px }
+.reference-band.minimum::after {
+  content: ""; grid-area: 1 / 3; justify-self: end; margin: 5px 2px 0 0;
+  width: 5px; height: 5px; border: solid; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg);
+}
 #diBias { margin-left: auto; font-weight: 600; font-size: 12px }
 .periods:empty { display: none }
 .periods { margin-top: 8px; font-size: 13px }

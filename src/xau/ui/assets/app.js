@@ -326,7 +326,6 @@ const reasons = {
   new_headlines_since_entry: "Novas manchetes", t1_progress_70_pct: "T1 ≥ 70%",
   no_exit_or_protection_signal: "Sem sinal de saída",
 };
-const multiple = value => Number.isFinite(value) ? price(value) + "x" : "—";
 
 function managementView(m) {
   const alerts = Array.isArray(m?.alerts) ? m.alerts : (m?.reasons ?? [])
@@ -1342,9 +1341,6 @@ function meters(rvol, ratio, adx, body) {
   if (Number.isFinite(ratio)) $("atrMeter").append(svg("circle", "marker", {
     cx: Math.max(5, Math.min(195, ratio * 100)), cy: 9.5, r: 4,
   }));
-  for (const [id, start, end] of [["volumeMeter", 80, 199], ["atrMeter", 80, 140]]) {
-    $(id).append(svg("path", "reference-band", { d: `M${start} 16v3H${end}v-3` }));
-  }
 
   const plus = adx?.plus_di, minus = adx?.minus_di;
   $("plusDi").textContent = "+DI " + price(plus);
@@ -1551,11 +1547,10 @@ function renderFrozenFacts(o) {
   if (o.strength) box.append(strengthPanel(o.strength));
 }
 
-function experimentalReference(id, range, flags, key) {
-  const flag = flags?.[key];
+function experimentalReference(id, flag) {
   const el = $(id);
-  const status = flag === true ? "Dentro" : flag === false ? "Fora" : "Sem dados";
-  el.textContent = flags ? status + " · referência experimental " + range : "";
+  el.textContent = flag === true ? "Dentro da referência" : flag === false ? "Fora da referência"
+    : flag == null ? "" : "Sem dados";
   el.classList.toggle("outside", flag === false);
 }
 
@@ -1565,8 +1560,8 @@ function cards(data) {
   $("macroH1").hidden = !o?.filters;
   $("volumeAlert").textContent = o?.rvol_alert === true ? "Volume acima de 1,80×" : "";
   $("doubleH1").textContent = o?.filters ? h1Reading(o) : "";
-  experimentalReference("volumeRef", "≥ 0,80×", o?.filters, "rvol");
-  experimentalReference("atrRef", "0,80× a 1,40×", o?.filters, "atr");
+  experimentalReference("volumeRef", o?.filters?.rvol);
+  experimentalReference("atrRef", o?.filters?.atr);
   const v = data?.volume;
   const staleM15 = o?.strength?.m15?.status === "stale";
   const a = staleM15 ? undefined : data?.flow?.adx;
@@ -1579,12 +1574,14 @@ function cards(data) {
     : o && o.body_source !== "last" ? "Origem indisponível" : "Última vela M15";
   $("bodySource").hidden = $("bodySource").textContent === "Última vela M15";
   $("session").textContent = sessions[data?.session.liquidity_session] ?? "Sessão —";
-  $("rvol").textContent = o ? ratioText(o.rvol) : multiple(v?.rvol_20);
-  $("volumeRegime").textContent = volumes[v?.volume_regime] ?? "";
-  meters(v?.rvol_20, vol?.atr_ratio_20, a, vol?.trigger_body_to_atr);
+  const rvol = o ? o.rvol : v?.rvol_20;
+  const atr = o ? o.atr : vol?.atr_ratio_20;
+  $("rvol").textContent = ratioText(rvol);
+  $("volumeRegime").textContent = Number.isFinite(rvol) ? volumes[v?.volume_regime] ?? "" : "";
+  meters(rvol, atr, a, vol?.trigger_body_to_atr);
   sparkline([]);
-  $("atr").textContent = o ? ratioText(o.atr) : multiple(vol?.atr_ratio_20);
-  $("volatility").textContent = volatility[vol?.volatility_regime] ?? "";
+  $("atr").textContent = ratioText(atr);
+  $("volatility").textContent = Number.isFinite(atr) ? volatility[vol?.volatility_regime] ?? "" : "";
   const adx = a?.adx_14;
   $("adx").textContent = price(adx);
   $("strength").textContent = staleM15 ? "Vela desatualizada" : adxLabel(adx);

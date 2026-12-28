@@ -58,7 +58,7 @@ const volume = chart.addSeries(HistogramSeries, {
 chart.panes()[0].setStretchFactor(4);
 volume.priceScale().applyOptions({ scaleMargins: { top: 0.16, bottom: 0 } });
 const average = volume.createPriceLine({
-  price: 1, lineStyle: LineStyle.Dashed, lineWidth: 1, title: "RVOL 1,0x", axisLabelVisible: true,
+  price: 1, lineStyle: LineStyle.Dashed, lineWidth: 1, title: "RVOL 1,0×", axisLabelVisible: true,
 });
 let bars = new Map();
 let latest;
@@ -177,7 +177,7 @@ function showCandle(bar) {
   for (const [label, value] of [
     ["", brt(bar.open_utc)], ["A", price(bar.o)], ["Máx", price(bar.h)],
     ["Mín", price(bar.l)], ["F", price(bar.c)],
-    ["RVOL", Number.isFinite(bar.rvol_20) ? price(bar.rvol_20) + "x" : "—"],
+    ["RVOL", Number.isFinite(bar.rvol_20) ? price(bar.rvol_20) + "×" : "—"],
     ["Spread", Number.isFinite(bar.spread_points) ? bar.spread_points + " pt" : "—"],
   ]) {
     const span = document.createElement("span");

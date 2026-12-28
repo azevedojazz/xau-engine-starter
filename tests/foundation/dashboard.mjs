@@ -690,10 +690,31 @@ for (const id of ["volume", "atr", "adx", "body"]) {
   info.onclick();
   assert.equal(help.hidden, true);
 }
-assert.match(get("volumeRef").textContent, /≥ 0,80/);
+assert.equal(get("volumeRef").textContent, "Dentro da referência");
+assert.equal(get("volumeMeter").children[1].attrs.width, "200");
 assert.equal(get("atr").textContent, "1,3999×");
-assert.match(get("atrRef").textContent, /0,80× a 1,40/);
+assert.equal(Number(get("atrMeter").children[3].attrs.cx), observed.atr * 100);
+assert.equal(get("atrRef").textContent, "Dentro da referência");
 assert.match(get("volumeAlert").textContent, /1,80×/);
+for (const [atr, regime, label, inside] of [
+  [0.7721, "compressed", "Comprimida", false], [0.8, "normal", "Normal", true],
+  [1.25, "normal", "Normal", true], [1.2501, "expanding", "Expandindo", true],
+  [1.4, "expanding", "Expandindo", true], [1.4001, "expanding", "Expandindo", false],
+]) {
+  app.cards({ ...currentDossier, volatility: { atr_ratio_20: atr, volatility_regime: regime },
+    observation: { ...observed, atr, filters: { atr: inside } } });
+  assert.equal(get("volatility").textContent, label);
+  assert.equal(get("atrRef").classList.contains("outside"), !inside);
+  const [weak, normal, expanding, marker] = get("atrMeter").children;
+  assert.deepEqual([weak, normal, expanding].map(el => el.attrs.x), ["0", "80", "125"]);
+  assert.equal(Number(marker.attrs.cx), atr * 100);
+}
+app.cards({ ...currentDossier, volatility: { volatility_regime: "normal" }, volume: { volume_regime: "normal" },
+  observation: { atr: "missing", rvol: "missing", filters: { atr: "missing", rvol: "missing" } } });
+assert.equal(get("atrMeter").children.length, 3);
+assert.equal(get("volumeMeter").children.length, 2);
+assert.equal(get("volatility").textContent, "");
+assert.equal(get("volumeRegime").textContent, "");
 app.showDetail({ ...verdict, observation: { ...observed, h1_direction: "sell", filters: { h1: false } } });
 assert.match(get("frozenFacts").children[3].textContent, /Baixa.*contra a compra/);
 app.cards({ ...currentDossier, flow: { adx: { adx_14: 42, plus_di: 34, minus_di: 6 } },

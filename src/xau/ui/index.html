@@ -167,10 +167,11 @@
         </div>
         <div class="line"><strong id="rvol">—</strong><span class="badge" id="volumeRegime"></span></div>
         <small class="gold" id="volumeAlert"></small>
-        <svg id="volumeMeter" viewBox="0 0 200 22" aria-hidden="true"></svg>
+        <svg id="volumeMeter" viewBox="0 2 200 15" aria-hidden="true"></svg>
+        <div class="reference-band minimum" aria-hidden="true"><span>≥ 0,80×</span></div>
         <small class="scale"><span>0</span><span>1× média</span><span>2×+</span></small>
         <div class="indicator-help" id="volumeHelp" hidden>
-          Volume de ticks em relação à média de 20 velas. A linha azul marca a referência experimental.
+          Volume de ticks em relação à média de 20 velas. A seta indica a referência experimental de 0,80× em diante.
           <b class="reference" id="volumeRef"></b>
         </div>
       </section>
@@ -183,10 +184,12 @@
           <strong id="atr">—</strong><span class="badge" id="volatility"></span>
           <svg id="spark" viewBox="0 0 96 28" role="img" aria-label="Histórico de ATR relativo M15"></svg>
         </div>
-        <svg id="atrMeter" viewBox="0 0 200 22" aria-hidden="true"></svg>
+        <svg id="atrMeter" viewBox="0 2 200 15" aria-hidden="true"></svg>
+        <div class="reference-band" aria-hidden="true"><span>0,80×</span><span>1,40×</span></div>
         <small class="scale"><span>Comprimida</span><span>Normal</span><span>Expandindo</span></small>
         <div class="indicator-help" id="atrHelp" hidden>
-          ATR em relação à média de 20 leituras. A linha azul marca a faixa experimental, independente do regime.
+          ATR em relação à média de 20 leituras. O azul indica volatilidade normal de 0,80× a 1,25×.
+          O colchete marca a faixa experimental de 0,80× a 1,40×.
           <b class="reference" id="atrRef"></b>
         </div>
       </section>
@@ -214,7 +217,7 @@
         </div>
         <div class="line"><strong id="bodyRatio">—</strong><span class="badge" id="bodyRegime"></span></div>
         <small id="bodySource"></small>
-        <svg id="bodyMeter" viewBox="0 0 200 22" aria-hidden="true"></svg>
+        <svg id="bodyMeter" viewBox="0 2 200 15" aria-hidden="true"></svg>
         <small class="scale body-scale"><span>0%</span><span>60%</span><span>100%+</span></small>
         <div class="indicator-help" id="bodyHelp" hidden>
           Corpo da última vela ou do gatilho indicado, dividido pelo ATR. Acima de 60%, o impulso é firme em qualquer direção.
