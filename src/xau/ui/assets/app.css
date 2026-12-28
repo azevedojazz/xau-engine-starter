@@ -465,7 +465,7 @@ footer { padding: 20px 0 32px; line-height: 2 }
   .strength-panel table { font-size: 12px }
 }
 
-#historyTable td:last-child { font-weight: 600; text-align: right }
+#historyTable td:last-child { font-weight: 600 }
 #historyTable .link { max-width: 20ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 @media (max-width: 799px) {
   #historyTable, #historyTable tbody { display: block }
@@ -484,6 +484,6 @@ footer { padding: 20px 0 32px; line-height: 2 }
   #historyTable td:nth-child(5)::before { content: "Prob. " }
   #historyTable td:nth-child(6) { text-align: right; color: var(--muted) }
   #historyTable td:nth-child(6)::before { content: "Gate · " }
-  #historyTable td:nth-child(7) { grid-area: 2 / 3 }
+  #historyTable td:nth-child(7) { grid-area: 2 / 3; text-align: right }
   #historyTable td.has-result::after { content: " R" }
 }
