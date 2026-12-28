@@ -1363,11 +1363,15 @@ function pressureBar(meter, plus, minus) {
   meter.replaceChildren(rect("positive", 0, split, 5), rect("negative", split, 200 - split, 5));
 }
 
+function atrSegments(y) {
+  return [rect("weak", 0, 79, 5, y), rect("blue", 80, 44, 5, y), rect("gold", 125, 75, 5, y)];
+}
+
 function meters(rvol, ratio, adx, body) {
   const volumeTone = rvol < 0.75 ? "weak" : rvol > 1.30 ? "positive" : "blue";
   tickMeter("volumeMeter", Number.isFinite(rvol) ? rvol / 2 : undefined, volumeTone, 100);
 
-  $("atrMeter").replaceChildren(rect("weak", 0, 79, 5, 7), rect("blue", 80, 44, 5, 7), rect("gold", 125, 75, 5, 7));
+  $("atrMeter").replaceChildren(...atrSegments(7));
   if (Number.isFinite(ratio)) $("atrMeter").append(svg("circle", "marker", {
     cx: Math.max(5, Math.min(195, ratio * 100)), cy: 9.5, r: 4,
   }));
@@ -1598,7 +1602,21 @@ function showAtrExample() {
   const value = Number($("atrSlider").value);
   const regime = value < 0.8 ? "compressed" : value > 1.25 ? "expanding" : "normal";
   const status = value >= 0.8 && value <= 1.4 ? "Dentro" : "Fora";
-  $("atrExample").textContent = ratioText(value) + " · " + volatility[regime] + " · " + status + " da faixa do estudo";
+  const x = value * 100;
+  $("atrSimValue").textContent = ratioText(value);
+  $("atrSimRegime").textContent = volatility[regime];
+  $("atrSimStatus").textContent = status === "Dentro" ? "✓ Dentro" : "× Fora";
+  $("atrSimStatus").className = status === "Dentro" ? "positive" : "gold";
+  $("atrSlider").setAttribute("aria-valuetext", ratioText(value) + ", " + volatility[regime] + ", " + status + " da faixa do estudo");
+  $("atrSimMeter").replaceChildren(
+    ...atrSegments(6), rect("", 0, 200, 4, 21), rect("positive", 80, 60, 4, 21),
+    svg("line", "tick", { x1: x, x2: x, y1: 8.5, y2: 26 }),
+    svg("circle", "marker", { cx: x, cy: 8.5, r: 5 }),
+    svg("circle", "marker", { cx: x, cy: 23, r: 3.5 }),
+  );
+  for (const preset of $("atrPresets").children) {
+    preset.setAttribute("aria-pressed", String(Number(preset.dataset.ratio) === value));
+  }
 }
 $("atrSlider").oninput = showAtrExample;
 $("atrPresets").onclick = event => {

@@ -123,7 +123,7 @@
     </section>
     <section class="panel chart-card" id="chartCard">
       <div class="line">
-        <div class="line"><h2>XAU/USD <span>· Ouro</span></h2><span class="badge muted" id="chartSync" role="status" hidden>Atualizando…</span><span id="channelBadge" class="badge muted" hidden></span></div>
+        <div class="line"><h2>XAU/USD</h2><span class="badge muted" id="chartSync" role="status" hidden>Atualizando…</span><span id="channelBadge" class="badge muted" hidden></span></div>
         <div class="line end chart-actions">
           <div class="line segments" id="timeframes" role="group" aria-label="Período das velas">
             <button aria-pressed="true">M15</button><button aria-pressed="false">H1</button>
@@ -193,9 +193,15 @@
         </div>
         <details id="atrLab">
           <summary>Simular ATR</summary>
-          <label for="atrSlider">Simulação independente do M15</label>
-          <input id="atrSlider" type="range" min="0" max="2" step="0.0001" value="1.3">
-          <output id="atrExample" for="atrSlider"></output>
+          <div class="line"><label for="atrSlider">ATR simulado</label><span class="end positive">━ Faixa do estudo</span></div>
+          <output id="atrExample" for="atrSlider">
+            <b id="atrSimValue"></b><span id="atrSimRegime"></span><span id="atrSimStatus"></span>
+          </output>
+          <div class="atr-simulation">
+            <svg id="atrSimMeter" viewBox="0 0 200 30" aria-hidden="true"></svg>
+            <input id="atrSlider" type="range" min="0" max="2" step="0.0001" value="1.3">
+          </div>
+          <small class="scale study-scale"><span>0</span><span>0,80</span><span>1,40</span><span>2×</span></small>
           <div class="line" id="atrPresets">
             <button type="button" data-ratio="0.7721">0,7721×</button>
             <button type="button" data-ratio="1.30">1,30×</button>

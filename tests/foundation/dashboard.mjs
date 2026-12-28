@@ -704,10 +704,17 @@ for (const [value, regime, status] of [
 ]) {
   get("atrSlider").value = value;
   get("atrSlider").oninput();
-  assert.ok(get("atrExample").textContent.includes(regime + " · " + status));
+  assert.equal(get("atrSimRegime").textContent, regime);
+  assert.ok(get("atrSimStatus").textContent.includes(status));
+  const sim = get("atrSimMeter").children;
+  assert.equal(sim[4].attrs.x, "80");
+  assert.equal(sim[4].attrs.width, "60");
+  for (const marker of sim.slice(-2)) assert.equal(Number(marker.attrs.cx), Number(value) * 100);
 }
 get("atrPresets").onclick({ target: { dataset: { ratio: "1.30" } } });
-assert.match(get("atrExample").textContent, /1,30× · Expandindo · Dentro/);
+assert.equal(get("atrSimValue").textContent, "1,30×");
+assert.equal(get("atrSimRegime").textContent, "Expandindo");
+assert.equal(get("atrSimStatus").textContent, "✓ Dentro");
 assert.equal(get("atr").textContent, "1,3999×");
 assert.equal(Number(get("atrMeter").children[3].attrs.cx), observed.atr * 100);
 assert.equal(get("atrRef").textContent, "Dentro");
