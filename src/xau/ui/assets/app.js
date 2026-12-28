@@ -60,6 +60,14 @@ disclosure($("quoteToggle"), "Detalhes da cotação ▾", "Ocultar cotação ▴
 disclosure($("contextDetailsToggle"), "Detalhes ▾", "Ocultar ▴", open => {
   $("decisionContext").classList.toggle("details-open", open);
 });
+for (const id of ["volume", "atr", "adx", "body"]) {
+  const info = $(id + "Info");
+  const icon = svg("svg", "info-icon", { viewBox: "0 0 20 20", "aria-hidden": "true" });
+  icon.append(svg("circle", "", { cx: 10, cy: 10, r: 8 }),
+    svg("path", "", { d: "M10 9v5 M10 6v.2" }));
+  info.append(icon);
+  info.onclick = () => toggle(id + "Info", id + "Help", info.getAttribute("aria-expanded") !== "true");
+}
 
 const storageKey = "xau.key";
 let key = sessionStorage.getItem(storageKey) || localStorage.getItem(storageKey);
@@ -1314,32 +1322,38 @@ const clamp = value => Math.min(1, Math.max(0, value));
 
 function tickMeter(id, value, tone, tick) {
   const meter = $(id);
-  meter.replaceChildren(rect("", 0, 200, 10, 6));
-  if (Number.isFinite(value)) meter.append(rect(tone, 0, clamp(value) * 200, 10, 6));
-  meter.append(svg("line", "tick", { x1: tick, x2: tick, y1: 1, y2: 21 }));
+  meter.replaceChildren(rect("", 0, 200, 5, 7));
+  if (Number.isFinite(value)) meter.append(rect(tone, 0, clamp(value) * 200, 5, 7));
+  meter.append(svg("line", "tick", { x1: tick, x2: tick, y1: 4, y2: 15 }));
+}
+
+function pressureBar(meter, plus, minus) {
+  meter.replaceChildren(rect("", 0, 200, 5));
+  if (!Number.isFinite(plus) || !Number.isFinite(minus) || plus + minus <= 0) return;
+  const split = 200 * plus / (plus + minus);
+  meter.replaceChildren(rect("positive", 0, split, 5), rect("negative", split, 200 - split, 5));
 }
 
 function meters(rvol, ratio, adx, body) {
   const volumeTone = rvol < 0.75 ? "weak" : rvol > 1.30 ? "positive" : "blue";
   tickMeter("volumeMeter", Number.isFinite(rvol) ? rvol / 2 : undefined, volumeTone, 100);
 
-  $("atrMeter").replaceChildren(rect("weak", 0, 79, 6, 4), rect("blue", 80, 44, 6, 4), rect("gold", 125, 75, 6, 4));
+  $("atrMeter").replaceChildren(rect("weak", 0, 79, 5, 7), rect("blue", 80, 44, 5, 7), rect("gold", 125, 75, 5, 7));
   if (Number.isFinite(ratio)) $("atrMeter").append(svg("circle", "marker", {
-    cx: Math.max(6, Math.min(194, ratio * 100)), cy: 7, r: 5,
+    cx: Math.max(5, Math.min(195, ratio * 100)), cy: 9.5, r: 4,
   }));
+  for (const [id, start, end] of [["volumeMeter", 80, 199], ["atrMeter", 80, 140]]) {
+    $(id).append(svg("path", "reference-band", { d: `M${start} 16v3H${end}v-3` }));
+  }
 
   const plus = adx?.plus_di, minus = adx?.minus_di;
   $("plusDi").textContent = "+DI " + price(plus);
   $("minusDi").textContent = "−DI " + price(minus);
-  $("diMeter").replaceChildren(rect("", 0, 200, 6));
+  pressureBar($("diMeter"), plus, minus);
   const hasDi = Number.isFinite(plus) && Number.isFinite(minus);
   $("diBias").textContent = !hasDi ? "" : plus > minus ? "Pressão compradora"
-    : minus > plus ? "Pressão vendedora" : "Equilíbrio direcional";
+    : minus > plus ? "Pressão vendedora" : "Pressão neutra";
   $("diBias").className = !hasDi || plus === minus ? "" : plus > minus ? "positive" : "negative";
-  if (hasDi && plus + minus > 0) {
-    const split = 200 * plus / (plus + minus);
-    $("diMeter").replaceChildren(rect("positive", 0, split, 6), rect("negative", split, 200 - split, 6));
-  }
 
   const bodyTone = body < 0.4 ? "weak" : body > 0.6 ? "positive" : "blue";
   $("bodyRatio").textContent = rate(body);
@@ -1456,6 +1470,7 @@ const adxLabel = value => !Number.isFinite(value) ? "" : value < 20 ? "Lateral" 
 function adxPeriods(readings) {
   const box = $("adxPeriods");
   box.replaceChildren();
+  $("diReadings").replaceChildren();
   if (!readings) return;
   const sides = new Set();
   for (const tf of ["m15", "h1", "h4"]) {
@@ -1468,17 +1483,20 @@ function adxPeriods(readings) {
     const line = node("div", "", "period-line");
     line.append(node("b", tf.toUpperCase()));
     if (valid) {
-      const bias = r.direction === "buy" ? "Compra" : r.direction === "sell" ? "Venda" : "Neutra";
+      const bias = r.direction === "buy" ? "Compradora" : r.direction === "sell" ? "Vendedora" : "Neutra";
       const tone = r.direction === "buy" ? "positive" : r.direction === "sell" ? "negative" : "";
-      line.append(node("b", price(r.adx) + " · " + adxLabel(r.adx)), node("span", bias, tone),
-        node("small", time), node("small", "+DI " + price(r.plus_di) + " · −DI " + price(r.minus_di)));
+      const bar = svg("svg", "pressure-bar", { viewBox: "0 0 200 6", "aria-hidden": "true", preserveAspectRatio: "none" });
+      pressureBar(bar, r.plus_di, r.minus_di);
+      line.append(node("b", price(r.adx)), bar, node("span", bias, tone));
+      $("diReadings").append(node("div", tf.toUpperCase() + " · " + time + " · " + adxLabel(r.adx)),
+        node("div", "+DI " + price(r.plus_di) + " · −DI " + price(r.minus_di)));
     } else {
       line.append(node("span", r?.status === "stale" ? "Vela desatualizada" : "Sem dados", "period-note"));
       if (time) line.append(node("small", time));
     }
     box.append(line);
   }
-  if (sides.size > 1) box.append(node("small", "Pressões divergentes entre períodos", "gold"));
+  if (sides.size > 1) box.append(node("small", "Pressões divergentes", "gold"));
 }
 
 function strengthPanel(readings) {
@@ -1516,22 +1534,21 @@ function strengthPanel(readings) {
   return panel;
 }
 
-function breakoutFacts(id, o) {
-  const box = $(id);
+function renderFrozenFacts(o) {
+  const box = $("frozenFacts");
   box.replaceChildren();
   if (!o?.filters) return;
-  const frozen = id === "frozenFacts";
   const source = o.body_source === "trigger" ? "gatilho" : o.body_source === "last" ? "última vela" : "origem indisponível";
   const label = flag => flag === true ? "na referência" : flag === false ? "fora" : "indisponível";
   const alert = o.rvol_alert === true ? " · acima de 1,80× (alerta sem veto)" : "";
   box.append(
-    node("small", (frozen ? "Dossiê congelado · " : "Dossiê · ") + brt(o.asof_utc) + " BRT", "muted"),
+    node("small", "Dossiê congelado · " + brt(o.asof_utc) + " BRT", "muted"),
     node("div", "ATR " + ratioText(o.atr) + " " + label(o.filters.atr) +
       " · RVOL " + ratioText(o.rvol) + " " + label(o.filters.rvol) + alert),
     node("div", (o.strength ? "" : "ADX " + price(o.adx) + " · ") + "Corpo/ATR " + rate(o.body_atr) + " (" + source + ")"),
-    node("div", "Médias · D1 " + biasLabel(o.d1) + " · H4 " + biasLabel(o.h4) + (frozen ? " · H1 " + h1Reading(o) : "")),
+    node("div", "Médias · D1 " + biasLabel(o.d1) + " · H4 " + biasLabel(o.h4) + " · H1 " + h1Reading(o)),
   );
-  if (frozen && o.strength) box.append(strengthPanel(o.strength));
+  if (o.strength) box.append(strengthPanel(o.strength));
 }
 
 function experimentalReference(id, range, flags, key) {
@@ -1544,9 +1561,9 @@ function experimentalReference(id, range, flags, key) {
 
 function cards(data) {
   const o = data?.observation;
-  breakoutFacts("breakoutFacts", o);
   adxPeriods(o?.strength);
-  $("breakout").hidden = !o?.filters;
+  $("macroH1").hidden = !o?.filters;
+  $("volumeAlert").textContent = o?.rvol_alert === true ? "Volume acima de 1,80×" : "";
   $("doubleH1").textContent = o?.filters ? h1Reading(o) : "";
   experimentalReference("volumeRef", "≥ 0,80×", o?.filters, "rvol");
   experimentalReference("atrRef", "0,80× a 1,40×", o?.filters, "atr");
@@ -1560,15 +1577,16 @@ function cards(data) {
   $("bodySource").textContent = !data ? "" : triggerBody
     ? "Vela do gatilho M15" + (triggerClose ? " · " + brt(triggerClose) : "")
     : o && o.body_source !== "last" ? "Origem indisponível" : "Última vela M15";
+  $("bodySource").hidden = $("bodySource").textContent === "Última vela M15";
   $("session").textContent = sessions[data?.session.liquidity_session] ?? "Sessão —";
   $("rvol").textContent = o ? ratioText(o.rvol) : multiple(v?.rvol_20);
   $("volumeRegime").textContent = volumes[v?.volume_regime] ?? "";
   meters(v?.rvol_20, vol?.atr_ratio_20, a, vol?.trigger_body_to_atr);
   sparkline([]);
-  $("atr").textContent = "ATR " + (o ? ratioText(o.atr) : multiple(vol?.atr_ratio_20));
+  $("atr").textContent = o ? ratioText(o.atr) : multiple(vol?.atr_ratio_20);
   $("volatility").textContent = volatility[vol?.volatility_regime] ?? "";
   const adx = a?.adx_14;
-  $("adx").textContent = "ADX " + price(adx);
+  $("adx").textContent = price(adx);
   $("strength").textContent = staleM15 ? "Vela desatualizada" : adxLabel(adx);
   const risk = data?.calendar.news_risk.score_1_5;
   const tone = !Number.isFinite(risk) ? "neutral" : risk >= 4 ? "red" : risk === 3 ? "amber" : "green";
@@ -2341,7 +2359,7 @@ function resetCorrection() {
 
 function showDetail(v) {
   selected = v;
-  breakoutFacts("frozenFacts", v.observation);
+  renderFrozenFacts(v.observation);
   $("detail").hidden = false;
   $("selected").textContent = v.verdict_id + " · " + v.action + " · " + show(v.side);
   $("summary").textContent = `Entrada ${price(v.entry)} · Stop ${price(v.stop)} · Alvo ${price(v.target)} · ` +
@@ -2370,7 +2388,7 @@ function closeDetail() {
   resetCorrection();
   delete $("result").dataset.stale;
   selected = undefined;
-  breakoutFacts("frozenFacts");
+  renderFrozenFacts();
   updateResultPreview();
 }
 
@@ -2437,7 +2455,7 @@ function syncSelectedDetail() {
   if (stale === wasStale && JSON.stringify(canon) === JSON.stringify(selected)) return;
   const prevFill = selected.fill_price;
   selected = canon;
-  breakoutFacts("frozenFacts", canon.observation);
+  renderFrozenFacts(canon.observation);
   $("summary").textContent = `Entrada ${price(canon.entry)} · Stop ${price(canon.stop)} · Alvo ${price(canon.target)} · ` +
     (canon.gate.passed ? "Gate aprovado" : "Falhas · " + canon.gate.failed_conditions.join(", "));
   $("json").textContent = JSON.stringify(canon, null, 2);

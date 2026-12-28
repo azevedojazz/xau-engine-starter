@@ -94,9 +94,11 @@ def test_ui_public_and_isolated(client: TestClient) -> None:
     assert "Alvo de referência: T2 (offset 0) · T1 mantido para comparação na calibração." in response.text
     cards = response.text.split('<div class="cards">', 1)[1].split("<details", 1)[0]
     indicators = cards.split('<section class="panel">')[1:5]
-    for panel in indicators[:2]:
-        assert re.search(r'</h2>\s*<small class="muted">M15</small>', panel)
-    assert '<small class="muted">M15 · execução</small>' in indicators[2]
+    assert 'id="breakout"' not in response.text and 'id="doubleH1"' in criteria[0]
+    for panel, metric in zip(indicators, ("volume", "atr", "adx", "body"), strict=True):
+        assert "<small>M15</small>" in panel
+        assert f'aria-controls="{metric}Help"' in panel
+        assert f'id="{metric}Help" hidden' in panel
     assert '<div class="periods" id="adxPeriods"></div>' in indicators[2]
     assert cards.count('class="periods"') == 1
     assert 'id="strengthComparison"' not in response.text
@@ -105,7 +107,7 @@ def test_ui_public_and_isolated(client: TestClient) -> None:
         "Volume · RVOL",
         "Volatilidade · ATR",
         "Direção e força · ADX",
-        "Impulso do candle · Corpo / ATR",
+        "Impulso · Corpo/ATR",
         "Notícias e calendário",
         "Permanência",
     ]
@@ -146,7 +148,7 @@ def test_ui_public_and_isolated(client: TestClient) -> None:
         '<strong id="bodyRatio">',
         '<span class="badge" id="bodyRegime">',
         '<svg id="bodyMeter" viewBox="0 0 200 22"',
-        "Firme 60%",
+        "Acima de 60%",
         '<small id="riskReason"></small>',
         'id="correctOpen" class="link-chip" hidden',
         'id="correctForm" class="controls" hidden',

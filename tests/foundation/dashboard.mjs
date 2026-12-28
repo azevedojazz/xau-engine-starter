@@ -674,16 +674,26 @@ const observed = { asof_utc: "2026-12-10T18:00:00Z", atr: 1.3999, rvol: 2, body_
   h1_direction: "buy", h1_close_utc: to, body_atr: 0.6225, rvol_alert: true, filters: { atr: true, rvol: true, h1: true } };
 app.cards({ ...currentDossier, observation: observed });
 assert.match(get("adxPeriods").children[2].textContent, /divergentes/);
-assert.equal(get("adxPeriods").firstChild.children[2].textContent, "Compra");
-assert.match(get("adxPeriods").firstChild.children[4].textContent, /\+DI 30.*−DI 15/);
+assert.equal(get("adxPeriods").firstChild.children[3].textContent, "Compradora");
+assert.deepEqual(get("adxPeriods").firstChild.children[2].children.map(el => el.attrs.width),
+  [String(200 * 30 / 45), String(200 - 200 * 30 / 45)]);
+assert.match(get("diReadings").children[1].textContent, /\+DI 30.*−DI 15/);
 assert.equal(get("adxPeriods").children[1].children[1].textContent, "Vela desatualizada");
 assert.match(get("doubleH1").textContent, /Alta.*a favor da compra/);
 assert.match(get("doubleH1").textContent, /fechamento .*\sBRT/);
-assert.match(get("breakoutFacts").children[2].textContent, /62,25%/);
+assert.equal(get("macroH1").hidden, false);
+for (const id of ["volume", "atr", "adx", "body"]) {
+  const info = get(id + "Info"), help = get(id + "Help");
+  info.onclick();
+  assert.equal(info.getAttribute("aria-expanded"), "true");
+  assert.equal(help.hidden, false);
+  info.onclick();
+  assert.equal(help.hidden, true);
+}
 assert.match(get("volumeRef").textContent, /≥ 0,80/);
-assert.equal(get("atr").textContent, "ATR 1,3999×");
+assert.equal(get("atr").textContent, "1,3999×");
 assert.match(get("atrRef").textContent, /0,80× a 1,40/);
-assert.match(get("breakoutFacts").children[1].textContent, /alerta sem veto/);
+assert.match(get("volumeAlert").textContent, /1,80×/);
 app.showDetail({ ...verdict, observation: { ...observed, h1_direction: "sell", filters: { h1: false } } });
 assert.match(get("frozenFacts").children[3].textContent, /Baixa.*contra a compra/);
 app.cards({ ...currentDossier, flow: { adx: { adx_14: 42, plus_di: 34, minus_di: 6 } },
@@ -696,7 +706,8 @@ assert.match(get("volumeRef").textContent, /^Fora/);
 assert.match(get("atrRef").textContent, /^Sem dados/);
 app.cards(currentDossier);
 assert.equal(get("volumeRef").classList.contains("outside"), false);
-assert.equal(get("breakoutFacts").children.length, 0);
+assert.equal(get("diReadings").children.length, 0);
+assert.equal(get("volumeAlert").textContent, "");
 assert.equal(get("adxPeriods").children.length, 0);
 assert.match(get("frozenFacts").children[4].children[2].textContent, /divergentes/);
 assert.equal(get("doubleH1").textContent, "");
@@ -2361,7 +2372,7 @@ assert.equal(get("bodyMeter").children[1].attrs.width, "200");
 assert.equal(get("bodyRatio").textContent, "140%");
 for (const [plus_di, minus_di, bias, tone] of [
   [30, 10, "Pressão compradora", "positive"], [10, 30, "Pressão vendedora", "negative"],
-  [20, 20, "Equilíbrio direcional", ""], [0, 0, "Equilíbrio direcional", ""], ["missing", 10, "", ""],
+  [20, 20, "Pressão neutra", ""], [0, 0, "Pressão neutra", ""], ["missing", 10, "", ""],
 ]) {
   app.cards({ ...snapshot, flow: { adx: { plus_di, minus_di } } });
   assert.equal(get("diBias").textContent, bias);
@@ -2383,7 +2394,7 @@ for (const [body, label, regime, tone] of [
     assert.equal(bar[1].attrs.class, tone);
     assert.equal(Number(bar[1].attrs.width), body * 200);
   } else assert.equal(bar.length, 2);
-  assert.deepEqual(bar.at(-1).attrs, { class: "tick", x1: "120", x2: "120", y1: "1", y2: "21" });
+  assert.deepEqual(bar.at(-1).attrs, { class: "tick", x1: "120", x2: "120", y1: "4", y2: "15" });
 }
 for (const sign of [1, -1]) {
   Object.assign(snapshot.fimathe, {
@@ -2769,7 +2780,7 @@ app.cards({ ...snapshot, observation: { filters: {}, h1_direction: "mixed" } });
 assert.match(get("doubleH1").textContent, /Sem alinhamento/);
 await get("logout").onclick();
 assert.equal(get("doubleH1").textContent, "");
-assert.equal(get("breakout").hidden, true);
+assert.equal(get("macroH1").hidden, true);
 assert.equal(get("volumeRef").textContent, "");
 assert.deepEqual(removed.slice(removedBefore), ["xau.key", "xau.key"]);
 assert.equal(destination, "/ui");

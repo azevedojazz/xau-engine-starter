@@ -67,6 +67,10 @@
           <h3>1. Macro D1/H4</h3><strong id="opMacro"></strong>
           <div class="criterion-body">
             <div id="macro"></div>
+            <div id="macroH1" hidden>
+              <b>H1 · EMA20/50 e EMA50/200</b>
+              <small id="doubleH1"></small>
+            </div>
             <small class="criterion-foot" id="macroHint" title="EMA50/200 · 300 barras por período">D1 a favor · H4 não contra</small>
           </div>
         </li>
@@ -155,55 +159,66 @@
       <p class="error" id="dossierError" role="alert"></p>
     </section>
 
-    <section class="panel observation" id="breakout" hidden>
-      <div>
-        <h2>Contexto do rompimento · M15</h2>
-        <div id="breakoutFacts"></div>
-      </div>
-      <div>
-        <h2>H1 · EMA20/50 e EMA50/200</h2>
-        <b id="doubleH1"></b>
-        <small class="muted">Leitura exploratória no M15. Não altera a entrada.</small>
-      </div>
-    </section>
     <div class="cards">
       <section class="panel">
-        <h2>Volume · RVOL</h2>
-        <small class="muted">M15</small>
+        <div class="indicator-head">
+          <h2>Volume · RVOL</h2><small>M15</small>
+          <button id="volumeInfo" aria-expanded="false" aria-controls="volumeHelp" aria-label="Como ler o volume"></button>
+        </div>
         <div class="line"><strong id="rvol">—</strong><span class="badge" id="volumeRegime"></span></div>
-        <b class="reference" id="volumeRef"></b>
+        <small class="gold" id="volumeAlert"></small>
         <svg id="volumeMeter" viewBox="0 0 200 22" aria-hidden="true"></svg>
-        <small class="scale"><span>Fraco</span><span>Média 1,0x</span><span>Forte</span></small>
+        <small class="scale"><span>0</span><span>1× média</span><span>2×+</span></small>
+        <div class="indicator-help" id="volumeHelp" hidden>
+          Volume de ticks em relação à média de 20 velas. A linha azul marca a referência experimental.
+          <b class="reference" id="volumeRef"></b>
+        </div>
       </section>
       <section class="panel">
-        <h2>Volatilidade · ATR</h2>
-        <small class="muted">M15</small>
+        <div class="indicator-head">
+          <h2>Volatilidade · ATR</h2><small>M15</small>
+          <button id="atrInfo" aria-expanded="false" aria-controls="atrHelp" aria-label="Como ler a volatilidade"></button>
+        </div>
         <div class="line">
           <strong id="atr">—</strong><span class="badge" id="volatility"></span>
           <svg id="spark" viewBox="0 0 96 28" role="img" aria-label="Histórico de ATR relativo M15"></svg>
         </div>
-        <b class="reference" id="atrRef"></b>
-        <svg id="atrMeter" viewBox="0 0 200 14" aria-hidden="true"></svg>
+        <svg id="atrMeter" viewBox="0 0 200 22" aria-hidden="true"></svg>
         <small class="scale"><span>Comprimida</span><span>Normal</span><span>Expandindo</span></small>
+        <div class="indicator-help" id="atrHelp" hidden>
+          ATR em relação à média de 20 leituras. A linha azul marca a faixa experimental, independente do regime.
+          <b class="reference" id="atrRef"></b>
+        </div>
       </section>
       <section class="panel">
-        <h2>Direção e força · ADX</h2>
-        <small class="muted">M15 · execução</small>
-        <div class="line"><strong id="adx">—</strong><span class="badge" id="strength"></span></div>
-        <svg id="diMeter" viewBox="0 0 200 6" aria-hidden="true"></svg>
+        <div class="indicator-head">
+          <h2>Direção e força · ADX</h2><small>M15</small>
+          <button id="adxInfo" aria-expanded="false" aria-controls="adxHelp" aria-label="Como ler a força e a direção"></button>
+        </div>
+        <div class="line"><strong id="adx">—</strong><span class="badge" id="strength"></span><small id="diBias"></small></div>
+        <svg id="diMeter" viewBox="0 0 200 6" preserveAspectRatio="none" aria-hidden="true"></svg>
         <div class="line direction">
           <b class="positive" id="plusDi"></b>
           <b class="negative" id="minusDi"></b>
         </div>
-        <small id="diBias"></small>
         <div class="periods" id="adxPeriods"></div>
+        <div class="indicator-help" id="adxHelp" hidden>
+          O ADX mede força. O maior DI indica a pressão dominante. A execução segue no M15.
+          <div id="diReadings"></div>
+        </div>
       </section>
       <section class="panel">
-        <h2>Impulso do candle · Corpo / ATR</h2>
+        <div class="indicator-head">
+          <h2>Impulso · Corpo/ATR</h2><small>M15</small>
+          <button id="bodyInfo" aria-expanded="false" aria-controls="bodyHelp" aria-label="Como ler o impulso"></button>
+        </div>
         <div class="line"><strong id="bodyRatio">—</strong><span class="badge" id="bodyRegime"></span></div>
         <small id="bodySource"></small>
         <svg id="bodyMeter" viewBox="0 0 200 22" aria-hidden="true"></svg>
-        <small class="scale body-scale"><span>0%</span><span>Firme 60%</span><span>100%</span></small>
+        <small class="scale body-scale"><span>0%</span><span>60%</span><span>100%+</span></small>
+        <div class="indicator-help" id="bodyHelp" hidden>
+          Corpo da última vela ou do gatilho indicado, dividido pelo ATR. Acima de 60%, o impulso é firme em qualquer direção.
+        </div>
       </section>
       <section class="panel">
         <h2>Notícias e calendário</h2>

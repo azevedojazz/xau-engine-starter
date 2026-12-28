@@ -188,13 +188,13 @@ body.chart-expanded { overflow: hidden }
 .cards .positive, .cards .negative, .cards .gold { fill: currentColor }
 .cards .tick { stroke: var(--ink); stroke-width: 1.5 }
 .cards .marker { fill: var(--ink); stroke: var(--panel); stroke-width: 1.5 }
-#diMeter { padding-block: 4% }
+#diMeter { height: 10px; margin-top: 8px }
 #riskMeter { padding-block: 3% }
 #ruler text { font: 11px system-ui, sans-serif; fill: var(--muted); text-anchor: middle }
 #spark { flex: 1; min-width: 44px; max-width: 96px; margin: 0 0 0 auto }
 #spark line { stroke: var(--muted); stroke-dasharray: 4 3 }
 #spark path { fill: none; stroke: var(--accent); stroke-width: 2 }
-#atrMeter { padding-block: 2% }
+#volumeMeter, #atrMeter, #bodyMeter { margin-top: 4px }
 .direction { justify-content: space-between; gap: 4px; font-size: 12px }
 .body-scale span:nth-child(2) { position: absolute; left: 60%; transform: translateX(-50%) }
 .scale { position: relative; display: flex; justify-content: space-between; font-size: 12px }
@@ -355,33 +355,55 @@ footer { padding: 20px 0 32px; line-height: 2 }
   .answers { grid-template-columns: repeat(3, minmax(0, 1fr)) }
 }
 
-.observation:not([hidden]), .filter-grid {
+.filter-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: 12px;
 }
-.observation small, #filterSummary small { display: block }
-.observation, #frozenFacts, #filterSummary { overflow-wrap: anywhere; line-height: 1.55 }
+#macroH1 { border-top: 1px solid var(--line); padding-top: 8px }
+#frozenFacts, #filterSummary { overflow-wrap: anywhere; line-height: 1.55 }
 .reference { color: var(--accent); font-size: 13px }
 .reference.outside { color: var(--gold) }
 #filterSummary h3 { margin: 12px 0 4px }
 .reference:empty { display: none }
 .filter-grid article { border-top: 1px solid var(--line); padding: 8px 0 }
 #frozenFacts .strength-panel { margin-top: 12px }
+.cards > .panel:has(.indicator-head) {
+  gap: 4px; padding: 12px 16px 16px; border-radius: 8px;
+  background: var(--panel); box-shadow: none; backdrop-filter: none;
+}
+:root[data-theme="dark"] .cards > .panel:has(.indicator-head) {
+  --panel: #121824; --line: #2a3240; --muted: #adb8ca;
+}
+.indicator-head { display: flex; align-items: center; gap: 8px; margin-top: -4px }
+.indicator-head h2 { color: var(--ink); font-weight: 600 }
+.indicator-head small { margin-left: auto; font-size: 12px }
+.indicator-head button {
+  display: grid; place-items: center; width: 40px; padding: 0; margin: 0 -12px 0 -8px;
+  border: 0; background: transparent; color: var(--muted); box-shadow: none;
+}
+.indicator-head button:is(:hover, [aria-expanded="true"]) { color: var(--accent) }
+.indicator-head .info-icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round }
+.indicator-head + .line strong { font-size: 28px; line-height: 1.2 }
+.indicator-head + .line .badge { background: none; padding: 0; color: var(--muted); font-size: 13px }
+.indicator-help { font-size: 13px; color: var(--muted); margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line) }
+.indicator-help b, #diReadings > div:nth-child(odd) { display: block; margin-top: 4px; font-weight: 500 }
+.indicator-help b:empty { display: none }
+.cards .reference-band { fill: none; stroke: var(--accent); stroke-width: 1.2 }
+#diBias { margin-left: auto; font-weight: 600; font-size: 12px }
 .periods:empty { display: none }
-.periods { margin-top: auto; font-size: 13px }
+.periods { margin-top: 8px; font-size: 13px }
 .period-line {
-  display: grid; align-items: baseline; gap: 2px 8px;
-  grid-template-columns: auto 1fr auto; padding: 8px 0;
+  display: grid; align-items: center; gap: 4px 12px;
+  grid-template-columns: 24px 52px minmax(0, 1fr) 80px; padding: 8px 0;
   border-top: 1px solid var(--line);
 }
 .period-line:last-child { padding-bottom: 0 }
-.period-line > b:first-child { color: var(--accent) }
+.period-line > b:first-child { color: var(--muted) }
 .period-line > b:nth-child(2) { text-align: right; font-size: 15px }
-.period-line > span { min-width: 52px; text-align: right }
+.period-line > span { font-weight: 500; text-align: right }
+.period-line .pressure-bar { height: 6px }
 .period-line > small { grid-column: 1 / -1; font-size: 12px }
-.period-line > small + small { grid-row: 2; grid-column: 2 / -1; text-align: right }
-.period-line > small:first-of-type { grid-row: 2; grid-column: 1 / 2; white-space: nowrap }
 .period-line > .period-note { grid-column: 2 / -1; color: var(--muted) }
 .strength-panel { max-width: 650px }
 .strength-panel table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 13px }
