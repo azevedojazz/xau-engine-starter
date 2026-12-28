@@ -8,11 +8,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.orm import Session
 
+from xau.api.params import resolve_asof
 from xau.auth import Principal, require_scope
 from xau.calc.types import MISSING, Timeframe
 from xau.calc.volume import rvol_series
 from xau.db import get_session
-from xau.jsonutil import ApiError, json_response
+from xau.jsonutil import json_response
 from xau.services.bars_repo import detect_gaps, load_closed_bars
 from xau.services.price_source import resolve_price_source
 from xau.settings import Settings
@@ -31,12 +32,7 @@ def get_bars(
     to: Annotated[datetime | None, Query(description="ISO-8601 com fuso; padrão = agora")] = None,
 ) -> Response:
     settings: Settings = request.app.state.settings
-    now: datetime = request.app.state.clock()
-    if to is not None and (to.tzinfo is None or to.utcoffset() is None):
-        raise ApiError(
-            422, "validation_error", "query.to: timezone offset required (e.g. 2026-12-10T20:00:00Z)"
-        )
-    asof = min(to, now) if to is not None else now
+    asof = resolve_asof(request, to, "to")
     source = source or resolve_price_source(session, settings, asof).source
     bars = load_closed_bars(session, settings.symbol_canonical, tf, asof, limit=limit + 19, source=source)
     ratios = rvol_series(bars)[-limit:]

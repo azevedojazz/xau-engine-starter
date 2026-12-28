@@ -15,7 +15,7 @@ Regras (cada violação vira `422 gate_inconsistent` com o nome da regra na mens
 - `enter_without_trigger` / `enter_on_invalidated`: `action=enter` com `fimathe.state` ≠ `*_triggered` do
   mesmo lado, ou com `state_detail.invalidated=true`;
 - `late_requires_wait_or_pass`: `late=yes` com `action=enter`;
-- `no_trigger_requires_pass`: estado `*_armed`/`waiting` com ação ≠ `pass`.
+- `no_trigger_requires_pass`: estado sem gatilho ou invalidado com ação ≠ `pass`.
 
 Contradições com fatos do motor (aceitas só com `override=true` + `notes` não vazio; ficam registradas):
 - `closed_beyond_zn_vs_engine_trigger`: `closed_beyond_zn=yes` mas `fimathe.trigger.occurred=false`;
@@ -31,13 +31,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from xau.calc.types import MISSING
 from xau.configfiles import load_yaml
 
+
+def _reject_bool(v: Any) -> Any:
+    if isinstance(v, bool):
+        raise ValueError("boolean is not a valid number")
+    return v
+
+
 YesNo = Literal["yes", "no"]
-Probability = Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
+Probability = Annotated[float, BeforeValidator(_reject_bool), Field(ge=0.0, le=1.0, allow_inf_nan=False)]
+NewsRiskScore = Annotated[int, BeforeValidator(_reject_bool), Field(ge=1, le=5)]
 
 
 class YesNoAnswer(BaseModel):
@@ -48,7 +56,7 @@ class YesNoAnswer(BaseModel):
 
 class NewsRiskAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    score: int = Field(ge=1, le=5)
+    score: NewsRiskScore
     p: Probability
 
 
@@ -241,7 +249,9 @@ def check_coherence(
             )
         if answers.late.answer == "yes":
             raise _fail("late_requires_wait_or_pass", "late=yes allows only wait_retest or pass")
-    if facts.state in {"buy_armed", "sell_armed", "waiting"} and action != "pass":
+    if (
+        facts.state in {"buy_armed", "sell_armed", "waiting", "no_cr", "invalidated"} or facts.invalidated
+    ) and action != "pass":
         raise _fail(
             "no_trigger_requires_pass", f"fimathe.state={facts.state!r} (no trigger yet) requires action=pass"
         )

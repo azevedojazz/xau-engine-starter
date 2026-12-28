@@ -26,6 +26,7 @@ from xau.services.verdicts import (
     list_verdicts,
     patch_verdict,
     plan_ids_by_dossier,
+    price_sources_by_dossier,
     superseded_by,
     verdict_out,
 )
@@ -83,13 +84,21 @@ def get_verdicts(
         raise ApiError(422, "validation_error", "query.from must be <= query.to")
     rows = list_verdicts(session, start, end, action, limit, order, open_only=open_only)
     sup = superseded_by(session, [r.verdict_id for r in rows])
-    plans = plan_ids_by_dossier(session, [r.dossier_id for r in rows])
+    ids = [r.dossier_id for r in rows]
+    plans = plan_ids_by_dossier(session, ids)
+    sources = price_sources_by_dossier(session, ids)
     payload = {
         "from_utc": start if start is not None else MISSING,
         "to_utc": end,
         "count": len(rows),
         "verdicts": [
-            verdict_out(r, sup.get(r.verdict_id, []), plan_id=plans.get(r.dossier_id, MISSING)) for r in rows
+            verdict_out(
+                r,
+                sup.get(r.verdict_id, []),
+                plan_id=plans.get(r.dossier_id, MISSING),
+                price_source=sources.get(r.dossier_id, MISSING),
+            )
+            for r in rows
         ],
     }
     return json_response(request, payload)
@@ -106,10 +115,12 @@ def get_verdict(
     if row is None:
         raise ApiError(404, "verdict_not_found", f"verdict {verdict_id!r} not found")
     plans = plan_ids_by_dossier(session, [row.dossier_id])
+    sources = price_sources_by_dossier(session, [row.dossier_id])
     payload = verdict_out(
         row,
         superseded_by(session, [verdict_id]).get(verdict_id, []),
         plan_id=plans.get(row.dossier_id, MISSING),
+        price_source=sources.get(row.dossier_id, MISSING),
     )
     payload["missing"] = sorted(missing_paths(payload))
     return json_response(request, payload)
@@ -139,10 +150,16 @@ def patch_verdict_result(
         msg = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()[:10])
         raise ApiError(422, "validation_error", msg) from exc
     try:
-        row = patch_verdict(session, verdict_id, patch)
+        row = patch_verdict(session, verdict_id, patch, now=request.app.state.clock())
     except VerdictError as exc:
         raise _raise(exc) from exc
     sup = superseded_by(session, [row.verdict_id])
     plans = plan_ids_by_dossier(session, [row.dossier_id])
-    payload = verdict_out(row, sup.get(row.verdict_id, []), plan_id=plans.get(row.dossier_id, MISSING))
+    sources = price_sources_by_dossier(session, [row.dossier_id])
+    payload = verdict_out(
+        row,
+        sup.get(row.verdict_id, []),
+        plan_id=plans.get(row.dossier_id, MISSING),
+        price_source=sources.get(row.dossier_id, MISSING),
+    )
     return json_response(request, payload)

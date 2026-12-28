@@ -19,8 +19,11 @@ from xau.calc.types import Timeframe
 from xau.db import INGEST_WRITE_ADVISORY_LOCK_KEY, acquire_write_lock
 from xau.models import BarRow, QuoteRow
 from xau.services.bars_repo import Gap, detect_gaps, load_closed_bars
-from xau.timeutil import server_to_utc
+from xau.timeutil import MAX_UTC, MIN_UTC, server_to_utc
 
+MIN_PRICE = 0.005
+MAX_PRICE = 1e12
+MAX_INT32 = 2_147_483_647
 QUOTE_RETENTION = timedelta(days=7)
 QUOTE_MAX_FUTURE = timedelta(seconds=60)
 
@@ -71,6 +74,11 @@ def parse_server_time(raw: str) -> datetime:
     dt = datetime.fromisoformat(raw.strip())
     if dt.tzinfo is not None:
         raise ValueError("server time must not carry an offset; send server_utc_offset_min")
+    # O limite exato é aplicado por server_to_utc após descontar o offset do lote.
+    earliest = MIN_UTC.replace(tzinfo=None) - timedelta(hours=12)
+    latest = MAX_UTC.replace(tzinfo=None) + timedelta(hours=14)
+    if not earliest <= dt <= latest:
+        raise ValueError("invalid server time")
     return dt
 
 
@@ -85,13 +93,15 @@ def is_aligned(server_dt: datetime, tf: Timeframe) -> bool:
 
 def validate_ohlc(b: IncomingBar) -> str | None:
     prices = (b.o, b.h, b.l, b.c)
-    if any(not math.isfinite(p) for p in prices):
+    if any(not math.isfinite(p) or p > MAX_PRICE for p in prices):
         return "invalid_price"
-    if any(p <= 0 for p in prices):
+    if any(p < MIN_PRICE for p in prices):
         return "non_positive_price"
     if b.h < max(b.o, b.c) or b.l > min(b.o, b.c) or b.h < b.l:
         return "invalid_ohlc"
-    if b.tick_volume < 0 or (b.spread_points is not None and b.spread_points < 0):
+    if not 0 <= b.tick_volume <= MAX_INT32 or (
+        b.spread_points is not None and not 0 <= b.spread_points <= MAX_INT32
+    ):
         return "invalid_volume_or_spread"
     return None
 
@@ -113,13 +123,13 @@ def ingest_bars(
     for i, b in enumerate(bars):
         try:
             server_dt = parse_server_time(b.open_time_server)
+            open_utc = server_to_utc(server_dt, server_utc_offset_min)
         except ValueError:
             result.rejected.append({"index": i, "reason": "invalid_time"})
             continue
         if not is_aligned(server_dt, tf):
             result.rejected.append({"index": i, "reason": "misaligned_time"})
             continue
-        open_utc = server_to_utc(server_dt, server_utc_offset_min)
         if prev_utc is not None and open_utc <= prev_utc:
             result.rejected.append({"index": i, "reason": "non_monotonic"})
             continue
@@ -217,12 +227,16 @@ def ingest_quote(
         raise QuoteRejected(
             "invalid_time", "time_server must be 'YYYY-MM-DD HH:MM:SS' (server clock)"
         ) from exc
-    if not (math.isfinite(bid) and math.isfinite(ask)) or bid <= 0 or ask <= 0:
-        raise QuoteRejected("invalid_price", "bid and ask must be positive")
+    if not (math.isfinite(bid) and math.isfinite(ask)) or bid < MIN_PRICE or ask < MIN_PRICE:
+        raise QuoteRejected("invalid_price", f"bid and ask must be finite and >= {MIN_PRICE}")
+    if bid > MAX_PRICE or ask > MAX_PRICE:
+        raise QuoteRejected("invalid_price", "price exceeds operational limit")
     if ask < bid:
         raise QuoteRejected("invalid_price", "ask must be >= bid")
     if time_utc > now + QUOTE_MAX_FUTURE:
         raise QuoteRejected("quote_in_future", "quote time is in the future; check server_utc_offset_min")
+    if time_utc < now - QUOTE_RETENTION:
+        raise QuoteRejected("quote_too_old", "quote time is older than retention window")
 
     acquire_write_lock(session, INGEST_WRITE_ADVISORY_LOCK_KEY)
     exists = session.scalars(

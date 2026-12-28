@@ -53,7 +53,7 @@ class PriceScale:
         if value == MISSING:
             return MISSING
         price = Decimal(str(value))
-        return self.snap(price) if price.is_finite() else MISSING
+        return self.snap(price) if price.is_finite() and price.copy_abs() <= Decimal("1e12") else MISSING
 
     def output(self, value: Decimal | Missing) -> float | Missing:
         return rounded(value, self.digits)
@@ -107,7 +107,7 @@ def prepare_bars(bars: Sequence[Bar], tf: Timeframe, asof: datetime, scale: Pric
 
 
 def build_channel(low: Decimal | Missing, high: Decimal | Missing) -> Channel | Missing:
-    if low == MISSING or high == MISSING or high <= low:
+    if low == MISSING or high == MISSING or low <= 0 or high <= low:
         return MISSING
     return Channel(low, high)
 

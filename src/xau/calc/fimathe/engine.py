@@ -250,6 +250,8 @@ def compute_fimathe(
     if ref_input != MISSING and not isinstance(ref_input, ReferenceEntry):
         ref_input = ReferenceEntry(ref_input)
     ref = MISSING if ref_input == MISSING else scale.read(ref_input.price)
+    if ref != MISSING and ref <= 0:
+        ref = MISSING
     manual_stop, manual_target = scale.read(user_stop), scale.read(user_target)
     given_spread, atr = _nonnegative(spread), _atr(atr_m15)
     if channel != MISSING and given_spread != MISSING:

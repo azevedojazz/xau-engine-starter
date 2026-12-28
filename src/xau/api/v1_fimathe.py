@@ -25,6 +25,7 @@ from xau.services.fimathe_plans import (
     plan_payload,
 )
 from xau.services.sync import sync_components
+from xau.services.verdicts import open_verdict_ids_for_plan
 from xau.timeutil import ensure_utc
 
 router = APIRouter(prefix="/v1/fimathe", tags=["fimathe"])
@@ -151,6 +152,17 @@ def get_active_plan(
 ) -> Response:
     now, _ = request_time(request)
     return json_response(request, active_plan(session, _symbol(request, symbol), now))
+
+
+@router.get("/plans/{plan_id}/open-verdicts")
+def get_open_verdicts(
+    plan_id: str,
+    request: Request,
+    _principal: Annotated[Principal, Depends(require_scope("verdicts"))],
+    session: DbSession,
+) -> Response:
+    ids = open_verdict_ids_for_plan(session, plan_id)
+    return json_response(request, {"plan_id": plan_id, "count": len(ids), "verdict_ids": ids})
 
 
 @router.get("/plans/{plan_id}")

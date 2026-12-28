@@ -230,8 +230,14 @@ def test_enter_requires_trigger_not_invalidated_not_late(client, factory) -> Non
     assert post(client, b).status_code == 201
 
 
-def test_armed_or_waiting_requires_pass(client, factory) -> None:
-    _with_dossier(factory, "d_wait", state="waiting", trigger__occurred=False)
+@pytest.mark.parametrize(
+    "state", ["waiting", "no_cr", "invalidated", "buy_armed", "sell_armed", "buy_triggered"]
+)
+def test_no_trigger_requires_pass(client, factory, state) -> None:
+    _with_dossier(
+        factory, "d_wait", state=state, trigger__occurred=False,
+        state_detail__invalidated=state == "buy_triggered",
+    )
     b = body(
         dossier_id="d_wait",
         answers__closed_beyond_zn__answer="no",
@@ -416,8 +422,9 @@ def test_patch_requires_execution_and_current_verdict(client, sha):
     )
 
 
-def test_patch_only_real_result_fields(client, factory, sha) -> None:
+def test_patch_only_real_result_fields(client, factory, sha, clock) -> None:
     vid = post(client, GOOD).json()["verdict_id"]
+    clock.advance(hours=2)
     url = f"/v1/verdicts/{vid}"
     r = client.patch(
         url,
@@ -572,3 +579,60 @@ def test_patch_rejects_boolean_prices(client, sha, field, value):
     vid = post(client, body(executed=True)).json()["verdict_id"]
     response = client.patch(f"/v1/verdicts/{vid}", headers=hdr("verdicts"), json={field: value})
     assert err(response)[:2] == (422, "validation_error")
+
+
+@pytest.mark.parametrize("value", [True, False])
+@pytest.mark.parametrize(
+    "field",
+    [
+        "answers__cr_valid__p",
+        "answers__closed_beyond_zn__p",
+        "answers__with_50_context__p",
+        "answers__late__p",
+        "answers__news_risk__p",
+        "answers__news_risk__score",
+        "answers__action__p",
+    ],
+)
+def test_post_rejects_boolean_answers(client, sha, field, value):
+    response = post(client, body(**{field: value}))
+    assert err(response)[:2] == (422, "validation_error")
+
+
+@pytest.mark.parametrize("nested", [True, False])
+def test_original_source_and_plan_open_ids(client, factory, nested):
+    payload = dossier_payload(marking={"plan_id": "p1"})
+    (payload.setdefault("instrument", {}) if nested else payload)["price_source"] = "twelvedata"
+    insert_dossier(factory, DOS, payload)
+    headers = hdr("verdicts")
+    vid = post(client, body(executed=True)).json()["verdict_id"]
+    url = "/v1/verdicts/" + vid
+    assert client.get(url, headers=headers).json()["price_source"] == "twelvedata"
+    assert client.get("/v1/verdicts", headers=headers).json()["verdicts"][0]["price_source"] == "twelvedata"
+    path = "/v1/fimathe/plans/p1/open-verdicts"
+    assert client.get(path, headers=hdr("read")).status_code == 403
+    assert client.get(path, headers=headers).json() == {"count": 1, "plan_id": "p1", "verdict_ids": [vid]}
+    result = client.patch(url, headers=headers, json={"close_price": 4080})
+    assert result.json()["price_source"] == "twelvedata"
+    assert client.get(path, headers=headers).json()["count"] == 0
+
+
+def test_closed_at_origin_and_clock(client, clock, sha):
+    vid = post(client, body(executed=True)).json()["verdict_id"]
+    for _ in range(2):
+        clock.advance(hours=1)
+        vid = post(client, body(supersedes=vid, executed=True)).json()["verdict_id"]
+    url = "/v1/verdicts/" + vid
+    for time in ("20:41:06", "22:41:08", "20:41:07", "21:00:00", "22:41:07"):
+        r = client.patch(url, headers=hdr("verdicts"), json={"closed_at": f"2026-12-10T{time}Z"})
+        if time in ("20:41:06", "22:41:08"):
+            assert err(r)[:2] == (422, "validation_error")
+        else:
+            assert r.status_code == 200, r.text
+
+
+def test_patch_manual_result_bounds(client, sha):
+    vid = post(client, body(executed=True)).json()["verdict_id"]
+    for value in (-1000.01, 1000.01, -1000, 1000):
+        r = client.patch(f"/v1/verdicts/{vid}", headers=hdr("verdicts"), json={"manual_result_r": value})
+        assert r.status_code == (422 if abs(value) > 1000 else 200)

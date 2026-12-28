@@ -3,6 +3,7 @@
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from datetime import datetime, timedelta
+from math import isfinite
 from statistics import fmean
 from typing import Any
 
@@ -10,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, aliased
 
 from xau.calc.fimathe.result import missing_paths
-from xau.calc.types import MISSING, Timeframe
+from xau.calc.types import MISSING, Missing, Timeframe
 from xau.models import DossierRow, VerdictRow
 from xau.services.bars_repo import load_closed_bars
 from xau.services.gate import load_gate_config
@@ -18,6 +19,16 @@ from xau.services.outcomes import Outcome, first_m15_open, label_outcome
 from xau.settings import Settings
 
 BUCKETS = (("0.70-0.79", 0.70), ("0.80-0.89", 0.80), ("0.90+", 0.90))
+
+
+def _safe_mean(values: list[float]) -> float | Missing:
+    if not values or not all(map(isfinite, values)):
+        return MISSING
+    try:
+        mean = fmean(values)
+    except OverflowError:
+        mean = sum(v / len(values) for v in values)
+    return round(mean, 10) if isfinite(mean) else MISSING
 
 
 def _stats(group: list[Outcome], minimum: int) -> dict[str, Any]:
@@ -37,9 +48,9 @@ def _stats(group: list[Outcome], minimum: int) -> dict[str, Any]:
         "green_t2": sum(t2) if t2 else MISSING,
         "green_t2_rate": round(sum(t2) / len(t2), 10) if t2 else MISSING,
         "hit_stop_first": sum(o.hit_stop_first for o in group),
-        "avg_mfe_atr": round(fmean(mfe), 10) if mfe else MISSING,
-        "avg_mae_atr": round(fmean(mae), 10) if mae else MISSING,
-        "avg_r": round(fmean(o.r_multiple for o in group), 10) if n else MISSING,
+        "avg_mfe_atr": _safe_mean(mfe),
+        "avg_mae_atr": _safe_mean(mae),
+        "avg_r": _safe_mean([o.r_multiple for o in group]),
         "status": "inconclusive" if n < minimum else "ok",
     }
 
@@ -68,8 +79,8 @@ def _alignment(payload: dict[str, Any], side: str | None) -> str:
 def _paired(group: list[tuple[VerdictRow, Outcome]], minimum: int) -> dict[str, Any]:
     executed = [(row.manual_result_r, o.r_multiple) for row, o in group if row.executed is True]
     pairs = [(m, r) for m, r in executed if m is not None]
-    manual = round(fmean(m for m, _ in pairs), 10) if pairs else MISSING
-    mechanical = round(fmean(r for _, r in pairs), 10) if pairs else MISSING
+    manual = _safe_mean([m for m, _ in pairs])
+    mechanical = _safe_mean([r for _, r in pairs])
     return {
         "n_executed": len(executed),
         "n_paired": len(pairs),
@@ -77,7 +88,7 @@ def _paired(group: list[tuple[VerdictRow, Outcome]], minimum: int) -> dict[str, 
         "avg_manual_r": manual,
         "avg_mechanical_r_paired": mechanical,
         "avg_delta_r": round(manual - mechanical, 10)
-        if isinstance(manual, float) and isinstance(mechanical, float)
+        if isinstance(manual, float) and isinstance(mechanical, float) and isfinite(manual - mechanical)
         else MISSING,
         "status": "inconclusive" if len(pairs) < minimum else "ok",
     }
@@ -218,9 +229,7 @@ def weekly_report(
             "n_opportunities": opportunities,
             "n_enter": len(entries),
             "n_pass_or_wait": len(passes),
-            "avg_r_per_opportunity": round(sum(o.r_multiple for o in entries) / opportunities, 10)
-            if opportunities
-            else MISSING,
+            "avg_r_per_opportunity": _safe_mean([o.r_multiple for o in entries] + [0.0] * len(passes)),
             "status": "inconclusive" if opportunities < minimum else "ok",
         },
         "week": start.strftime("%G-W%V"),

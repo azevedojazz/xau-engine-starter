@@ -7,25 +7,26 @@ from fastapi import Depends, Request
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 
+from xau.api.params import _reject_bool, checked_time
 from xau.calc.fimathe import CRInput, SideRequest
 from xau.calc.fimathe.params import CRMode, GeometryMode, PriceBasis
 from xau.calc.types import MISSING, Timeframe
 from xau.db import get_session
 from xau.jsonutil import ApiError
 from xau.services.channel import ChannelRequest, ChannelRules, with_geometry
-from xau.timeutil import ensure_utc
+from xau.timeutil import bounded_utc, ensure_utc
 
 
 def _parse_iso(value: object) -> datetime:
     if isinstance(value, str):
-        return datetime.fromisoformat(value)
+        value = datetime.fromisoformat(value)
     if isinstance(value, datetime):
-        return value
+        return bounded_utc(value)
     raise ValueError("expected an ISO-8601 date and time with offset")
 
 
 type IsoDatetime = Annotated[AwareDatetime, BeforeValidator(_parse_iso)]
-type Price = Annotated[float, Field(allow_inf_nan=False, gt=0, le=1e12)]
+type Price = Annotated[float, Field(allow_inf_nan=False, gt=0, le=1e12), BeforeValidator(_reject_bool)]
 type DbSession = Annotated[Session, Depends(get_session)]
 
 
@@ -38,7 +39,7 @@ class MarkingInput(BaseModel):
     cr_high: Price | None = None
     cr_low: Price | None = None
     cr_start: IsoDatetime | None = None
-    cr_candles: Annotated[int, Field(ge=1, le=5000)] | None = None
+    cr_candles: Annotated[int, Field(ge=1, le=5000), BeforeValidator(_reject_bool)] | None = None
     geometry_mode: GeometryMode | None = None
     side: SideRequest = "auto"
 
@@ -84,7 +85,7 @@ class ChannelQuery(MarkingInput):
 
 def request_time(request: Request, asof: datetime | None = None) -> tuple[datetime, datetime]:
     now = ensure_utc(request.app.state.clock())
-    instant = ensure_utc(asof) if asof is not None else now
+    instant = checked_time(asof) if asof is not None else now
     if instant > now:
         raise ApiError(422, "asof_in_future", "asof must be at or before the current time")
     return now, instant

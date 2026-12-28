@@ -121,10 +121,13 @@ def label_outcome(
     exit_price: float | None = None
     mfe = mae = 0.0
     expected = first_m15_open(row.created_at) if row.created_at else bars[0].open_time_utc
+    excursion_complete = True
     resolved = False
     for bar in bars:
-        if not resolved and market_open_seconds_between(expected, bar.open_time_utc, cap_s=0) > 0:
-            return None
+        if market_open_seconds_between(expected, bar.open_time_utc, cap_s=0) > 0:
+            if not resolved:
+                return None
+            excursion_complete = False
         expected = bar.close_time_utc
         best, worst = (bar.h, bar.l) if direction == 1 else (bar.l, bar.h)
         # Excursões sobre todo o horizonte, mesmo se a saída já foi determinada.
@@ -144,8 +147,10 @@ def label_outcome(
         if exit_price is None and direction * (best - target) >= 0:
             exit_price = target
         resolved = hit1 is not False and hit2 is not False and exit_price is not None
-    if not resolved and cutoff is not None and market_open_seconds_between(expected, cutoff) >= 15 * 60:
-        return None
+    if cutoff is not None and market_open_seconds_between(expected, cutoff, cap_s=15 * 60) >= 15 * 60:
+        if not resolved:
+            return None
+        excursion_complete = False
     if exit_price is None:
         exit_price = bars[-1].c
     atr = _field(dossier.get("volatility"), "atr14_m15")
@@ -154,7 +159,7 @@ def label_outcome(
         hit_t1_first=hit1,
         hit_t2_first=hit2,
         hit_stop_first=stopped and hit1 is not True and hit2 is not True,
-        mfe_atr=round(mfe / atr, 10) if atr else MISSING,
-        mae_atr=round(mae / atr, 10) if atr else MISSING,
+        mfe_atr=round(mfe / atr, 10) if atr and excursion_complete else MISSING,
+        mae_atr=round(mae / atr, 10) if atr and excursion_complete else MISSING,
         r_multiple=round(direction * (exit_price - entry) / risk, 10),
     )

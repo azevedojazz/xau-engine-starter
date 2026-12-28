@@ -63,7 +63,7 @@ const attempts = [];
 let responses = [];
 const drawn = [];
 let verdictStatus = 200;
-let verdictCalls = 0;
+let verdictCalls = 0, detailCalls = 0, planIdsCalls = 0;
 let verdictList = [], openList, releaseHealth, detailResponse;
 let weeklyCalls = 0, dossierCalls = 0, openCalls = 0;
 let resets = 0;
@@ -140,9 +140,9 @@ assert.doesNotMatch(readFileSync(new URL("../../src/xau/ui/index.html", import.m
 let formatPrice = String;
 let elapsedMs = 0, timerTick, fixedNow, scheduled;
 const app = runInNewContext(code.replace(/^import .*;/, "") +
-  "\n({ get activePlan() { return activePlan; }, openDetail, awaitingReopenBar, latestReopenMs, pct, closedMessage, channelGuidance, renderManualPreview, renderDossier, decisionContext, configureLogout, api, health, decision, loadVerdicts, loadOpenVerdicts, weekly, showPlan, loadDossier, showDetail, loadBars, cards, duration, sparkline, countdown, renderSourceAge })", {
+  "\n({ get activePlan() { return activePlan; }, set testKey(value) { key = value; }, set testVerdictAccess(value) { verdictAccessDenied = !value; }, controls, set testData(value) { dossier = value; }, openDetail, awaitingReopenBar, latestReopenMs, pct, closedMessage, channelGuidance, renderManualPreview, renderDossier, decisionContext, configureLogout, api, health, decision, loadVerdicts, loadOpenVerdicts, refresh, weekly, showPlan, loadDossier, showDetail, loadBars, cards, duration, sparkline, countdown, renderSourceAge })", {
   location: { replace(path) { destination = path; } },
-  Date: class extends Date { static now() { return (fixedNow ?? Date.now()) + elapsedMs; } },
+  Date: class extends Date { static now() { return (fixedNow ?? Date.parse(to)) + elapsedMs; } },
   document, indicators, resetZoom: charts.resetZoom,
   Node: Element, sessionStorage: storage, localStorage: storage, window: { addEventListener(name, fn) { listeners[name] = fn; } },
   FormData: class {
@@ -196,8 +196,19 @@ const app = runInNewContext(code.replace(/^import .*;/, "") +
         [v.closed_at, v.manual_result_r, v.close_price].every(value => value === "missing")) });
     }
     if (path === "/v1/verdicts/saved") return reply({ ...approved, verdict_id: "saved", action: "enter" });
-    if (path === "/v1/verdicts/ver_trade" && options.method === "GET") return reply(openList[0]);
+    if (path.endsWith("/open-verdicts")) {
+      planIdsCalls++;
+      const plan_id = decodeURIComponent(path.split("/").at(-2));
+      const verdict_ids = (openList ?? []).filter(v => v.plan_id === plan_id).map(v => v.verdict_id);
+      return reply({ plan_id, verdict_ids, count: verdict_ids.length });
+    }
+    if (path.startsWith("/v1/verdicts/") && options.method === "GET") detailCalls++;
     if (detailResponse && path === "/v1/verdicts/" + detailResponse.verdict_id) return reply(detailResponse);
+    if (path.startsWith("/v1/verdicts/") && options.method === "GET") {
+      const id = decodeURIComponent(path.split("/").at(-1));
+      const row = [...(openList ?? []), ...verdictList].find(v => v.verdict_id === id);
+      return row ? reply(row) : { status: 404 };
+    }
     if (path.startsWith("/v1/dossier/") && !path.includes("persist=true")) dossierCalls++;
     if (options.method === "POST") {
       writes.push({ path, body: JSON.parse(options.body) });
@@ -743,7 +754,7 @@ assert.match(get("pairSummary").children[1].textContent, /Executadas/);
     openList = [{ ...open, plan_id }];
     if (!plan_id) delete openList[0].plan_id;
     await app.loadOpenVerdicts();
-    beforeEntry();
+    beforeEntry("Posição aberta fora deste plano (ver_trade) · Entrada atrasada");
     assert.equal(get("orphanOpen").hidden, false);
     assert.match(get("orphanOpen").firstChild.textContent, plan_id === "other" ? /plano other/ : /sem plano \/ manual/);
     get("orphanOpen").firstChild.onclick();
@@ -766,6 +777,62 @@ assert.match(get("pairSummary").children[1].textContent, /Executadas/);
   get("openActiveTrade").onclick();
   await tick();
   assert.match(get("selected").textContent, /ver_trade/);
+  // R9-A1 / M1: a selected position cannot hide another stop or borrow a different feed.
+  const r9Other = { ...open, verdict_id: "r9_other", plan_id: "other", stop: 103, price_source: source };
+  const foreign = { ...r9Other, verdict_id: "r9_foreign", plan_id: plan.plan_id, price_source: "twelvedata" };
+  openList = [foreign];
+  await app.loadOpenVerdicts();
+  assert.match(get("reason").textContent, /Posição aberta neste plano \(r9_foreign\)/);
+  checkStep("opJournal", "! Stop não monitorado", "gold");
+  assert.match(get("managementHint").textContent, /r9_foreign/);
+  assert.equal(get("management").textContent, "Stop não monitorado · Conferir");
+  assert.equal(get("management").dataset.tone, "amber");
+  openList = [open, foreign];
+  await app.loadOpenVerdicts();
+  assert.doesNotMatch(get("reason").textContent, /Stop registrado ultrapassado/);
+  assert.equal(get("decision").dataset.tone, "amber");
+  assert.match(get("reason").textContent, /Stop não monitorado.*r9_foreign/);
+  app.health({ ...live, price_source: "twelvedata", price_source_is_fallback: true });
+  await app.loadOpenVerdicts();
+  assert.match(get("reason").textContent, /Fonte em transição/);
+  assert.doesNotMatch(get("reason").textContent, /Nuvem Fallback/);
+  app.health(live);
+  openList.push(r9Other, { ...r9Other, verdict_id: "r9_another" });
+  await app.loadOpenVerdicts();
+  assert.equal(get("decision").dataset.tone, "red");
+  assert.match(get("reason").textContent, /r9_other.*Venda.*Stop 103.*\+ 1 outro/);
+  assert.doesNotMatch(get("reason").textContent, /ultrapassado em r9_foreign/);
+  assert.match(get("reason").textContent, /Stop não monitorado \(r9_foreign: fonte twelvedata ≠ xm_mt5\)/);
+  const foreignChip = get("orphanOpen").children.find(el => el.textContent.includes("r9_foreign"));
+  assert.match(foreignChip.textContent, /fonte twelvedata ≠ xm_mt5 · stop não monitorado/);
+  assert.doesNotMatch(foreignChip.textContent, /acompanhar/);
+  assert.match(get("orphanOpen").firstChild.textContent, /! Stop ultrapassado/);
+  checkStep("opJournal", "! Stop em outra posição", "negative");
+  assert.match(get("managementHint").textContent, /r9_other.*2/);
+  assert.equal(get("management").textContent, "Stop ultrapassado em r9_other · Conferir");
+  trade.price.ask = 102;
+  await app.loadOpenVerdicts();
+  assert.equal(get("decision").dataset.tone, "amber");
+  assert.match(get("reason").textContent, /Stop observado anteriormente em outra posição: r9_other.*104.5/);
+  checkStep("opJournal", "! Stop observado", "gold");
+  assert.equal(get("management").textContent, "Stop observado · Conferir");
+  trade.price.ask = 104.5;
+  openList = [r9Other];
+  trade.price_source = "twelvedata";
+  await app.loadOpenVerdicts();
+  assert.match(get("reason").textContent, /Stop observado anteriormente em 104.5.*r9_other.*Stop não monitorado/);
+  checkStep("opJournal", "! Stop observado", "gold");
+  assert.equal(get("management").textContent, "Stop observado · Conferir");
+  trade.price_source = source;
+  // R9-M6: an old dossier still warns about the next pause.
+  openList = [open];
+  await app.loadOpenVerdicts();
+  fixedNow = Date.parse("2026-12-11T21:59:30Z");
+  app.countdown();
+  assert.equal(get("decision").dataset.tone, "red");
+  assert.match(get("reason").textContent, /Pausa 17h NY em < 1 min.*Sessão reaberta/);
+  fixedNow = undefined;
+  app.countdown();
   const detailTrade = { ...open, verdict_id: "ver_detail" };
   openList = [detailTrade];
   trade.price = { ...trade.price, bid: 89.5, ask: 90 };
@@ -819,6 +886,7 @@ assert.match(get("pairSummary").children[1].textContent, /Executadas/);
     fixedNow += 30000;
     app.countdown();
     checkStep("opSession", "! Em pausa", "negative");
+    assert.equal(get("market").textContent, "Em pausa diária");
     assert.equal(get("decision").dataset.tone, "red");
     fixedNow += 1234567;
     trade.asof_utc = new Date(fixedNow).toISOString();
@@ -997,7 +1065,7 @@ assert.match(get("pairSummary").children[1].textContent, /Executadas/);
   await app.loadOpenVerdicts();
   assert.equal(get("orphanOpen").children.length, 2);
   assert.equal(get("decision").dataset.tone, "amber");
-  get("closePlan").onclick();
+  await get("closePlan").onclick();
   const previousPosts = writes.length;
   await get("confirmPlan").onclick();
   assert.equal(writes.length, previousPosts);
@@ -1066,6 +1134,9 @@ assert.match(get("pairSummary").children[1].textContent, /Executadas/);
   openList = [open];
   await app.loadOpenVerdicts();
   assert.match(get("reason").textContent, /Stop observado anteriormente em 110.55/);
+  checkStep("opJournal", "! Stop observado", "gold");
+  assert.match(get("managementHint").textContent, /Stop observado anteriormente em 110.55/);
+  assert.equal(get("management").dataset.tone, "amber");
   const cleanTrade = { ...open, verdict_id: "ver_clean" };
   openList = [cleanTrade];
   await app.loadOpenVerdicts();
@@ -1075,7 +1146,7 @@ assert.match(get("pairSummary").children[1].textContent, /Executadas/);
   await app.loadOpenVerdicts();
   assert.match(get("planWarning").textContent, /operação aberta ver_trade continuará pendente/);
   app.health({ ...live, price_source_is_fallback: true });
-  app.showPlan({ previous: plan.plan_id, body: { side: "sell" } });
+  await app.showPlan({ previous: plan.plan_id, body: { side: "sell" } });
   assert.match(get("planWarning").textContent, /operação aberta ver_trade.*já tem gatilho.*fonte fallback/);
   get("cancelPlan").onclick();
   app.health(live);
@@ -1288,6 +1359,26 @@ assert.match(get("pairSummary").children[1].textContent, /Executadas/);
   assert.equal(get("signal").textContent, "Em operação · Venda");
   r6PendingOpen(reply({ verdicts: [r6Repro2b] }));
   await tick();
+  // R9-M4 / B3: a complete snapshot confirms the reversal and clears the old crossing.
+  const stale = { ...open, verdict_id: "r9_stale", fill_price: "missing", stop: 100 };
+  openList = [stale];
+  detailResponse = stale;
+  await app.loadOpenVerdicts();
+  await app.openDetail(stale.verdict_id);
+  assert.match(get("reason").textContent, /Stop registrado ultrapassado/);
+  get("manual_result_r").value = "1.75";
+  const beforeSync = detailCalls;
+  openList = [];
+  detailResponse = { ...stale, executed: false };
+  await app.loadOpenVerdicts();
+  await tick();
+  await app.loadOpenVerdicts();
+  assert.equal(detailCalls, beforeSync + 1);
+  assert.equal(get("executed").value, "false");
+  assert.equal(get("manual_result_r").value, "1.75");
+  openList = [{ ...stale, stop: 200 }];
+  await app.loadOpenVerdicts();
+  assert.doesNotMatch(get("reason").textContent, /Stop observado anteriormente/);
   // R6-M2: sync open detail & correctForm when fill_price arrives, preserve local edit, lock on inverse supersedes.
   const r6Edit = { ...open, verdict_id: "ver_r6_edit", fill_price: "missing" };
   detailResponse = r6Edit;
@@ -1313,6 +1404,101 @@ assert.match(get("pairSummary").children[1].textContent, /Executadas/);
   await get("correctForm").onsubmit({ preventDefault() {} });
   assert.equal(writes.length, r6WritesBefore + 1);
   assert.equal(writes.pop().body.fill_price, 99);
+  // R8-B1: external fill_price update preserves explicit unchecked #correctKeepFill.
+  const r8Keep = { ...open, verdict_id: "ver_r8_keep", fill_price: 107 };
+  detailResponse = r8Keep;
+  openList = [r8Keep];
+  await app.loadOpenVerdicts();
+  await app.openDetail(r8Keep.verdict_id);
+  get("correctOpen").onclick();
+  assert.equal(get("correctKeepFill").checked, true);
+  get("correctKeepFill").checked = false;
+  openList = [{ ...r8Keep, fill_price: 99 }];
+  await app.loadOpenVerdicts();
+  assert.equal(get("correctFillValue").textContent, "99,00");
+  assert.match(get("resultStatus").textContent, /Entrada real atualizada para 99,00/);
+  assert.equal(get("correctKeepFill").checked, false);
+  get("correctNotes").value = "Sem fill";
+  const r8KeepWrites = writes.length;
+  await get("correctForm").onsubmit({ preventDefault() {} });
+  assert.equal(writes.length, r8KeepWrites + 1);
+  assert.equal("fill_price" in writes.pop().body, false);
+  // Wave I — a reconsulta de um detalhe tardio não descarta edições locais.
+  {
+    const row = { ...open, verdict_id: "wave_late", fill_price: "missing" };
+    openList = [row];
+    await app.loadOpenVerdicts();
+    const path = "verdicts/" + row.verdict_id;
+    const late = delayNext(path);
+    const pending = app.openDetail(row.verdict_id);
+    openList = [];
+    await app.loadOpenVerdicts();
+    const fail = delayNext(path);
+    late(reply(row));
+    await pending;
+    assert.match(get("resultStatus").textContent, /sincronizando detalhe/);
+    assert.ok(get("result").querySelector("button").disabled && get("correctOpen").hidden);
+    get("fill_price").value = "101";
+    fail({ status: 500 });
+    await tick();
+    assert.match(get("resultStatus").textContent, /Não foi possível sincronizar.*500.*recarregue/);
+    assert.ok(get("result").querySelector("button").disabled);
+    openList = [row];
+    await app.loadOpenVerdicts();
+    assert.equal(get("fill_price").value, "101");
+    assert.ok(!get("result").querySelector("button").disabled && !get("correctOpen").hidden);
+    get("dismiss").onclick();
+  }
+  // R11-M2: detalhe ainda aberto após a lista vazia, com e sem convergência.
+  for (const resolves of [false, true]) {
+    const row = { ...open, verdict_id: "wave_sync_" + resolves, fill_price: "missing" };
+    openList = [row];
+    await app.loadOpenVerdicts();
+    detailResponse = row;
+    await app.openDetail(row.verdict_id);
+    get("fill_price").value = "101";
+    const sync = delayNext("verdicts/" + row.verdict_id);
+    openList = [];
+    await app.loadOpenVerdicts();
+    const calls = openCalls;
+    if (resolves) openList = [row];
+    sync(reply(row));
+    await tick();
+    assert.equal(openCalls, calls + 1);
+    assert.equal(get("fill_price").value, "101");
+    assert.equal(get("result").querySelector("button").disabled, !resolves);
+    assert.match(get("resultStatus").textContent, resolves ? /Detalhe sincronizado/ :
+      /Divergência persistente entre detalhe e posições abertas — recarregue o Diário antes de salvar/);
+    get("dismiss").onclick();
+  }
+  for (const edited of [false, true]) {
+    const row = { ...open, verdict_id: "wave_exec_" + edited, executed: false, fill_price: "missing" };
+    detailResponse = row;
+    await app.openDetail(row.verdict_id);
+    get("correctOpen").onclick();
+    const exec = get("correctExecuted");
+    assert.equal(exec.dataset.initial, "false");
+    if (edited) exec.value = "true";
+    get("correctNotes").value = "preservar";
+    openList = [{ ...row, executed: true, fill_price: 99 }];
+    await app.loadOpenVerdicts();
+    assert.equal(exec.value, "true");
+    assert.equal(exec.dataset.initial, "true");
+    assert.equal(exec.dataset.needsReview, edited ? "true" : undefined);
+    assert.match(get("resultStatus").textContent, /Execução atualizada/);
+    if (edited) {
+      const before = writes.length;
+      await get("correctForm").onsubmit({ preventDefault() {} });
+      assert.equal(writes.length, before);
+      assert.equal(exec.dataset.needsReview, undefined);
+    }
+    assert.equal(get("correctFillWrap").hidden, false);
+    assert.equal(get("correctNotes").value, "preservar");
+    get("cancelCorrect").onclick();
+    assert.equal(exec.dataset.initial, undefined);
+    get("dismiss").onclick();
+    detailResponse = undefined;
+  }
   // R7-M1: external PATCH executed true -> false (no fill_price) confirmed by empty open_only settles without loop.
   const r7Ext = { ...open, verdict_id: "ver_r7_ext", fill_price: "missing", executed: true };
   verdictList = openList = [r7Ext];
@@ -1330,6 +1516,52 @@ assert.match(get("pairSummary").children[1].textContent, /Executadas/);
   assert.equal(get("rows").firstChild.children[3].firstChild, "enter · pendente");
   assert.equal(get("executed").value, "false");
   assert.equal(openCalls, r7OpenBefore);
+  // R8-M1: outside 20 recent, detail executed=false arrives before empty open_only, plus reverse & per-ID retry.
+  const r8m1 = { ...open, verdict_id: "ver_r8_m1", fill_price: "missing", executed: true };
+  verdictList = [];
+  openList = [r8m1];
+  await app.loadOpenVerdicts();
+  const r8m1FollowUp = delayNext("verdicts?open_only=true&limit=101&order=desc");
+  detailResponse = { ...r8m1, executed: false };
+  await app.openDetail(r8m1.verdict_id);
+  assert.equal(get("detail").hidden, false);
+  assert.equal(get("executed").value, "true");
+  r8m1FollowUp(reply({ verdicts: [] }));
+  await tick();
+  assert.equal(get("executed").value, "false");
+  assert.equal(JSON.parse(get("json").textContent).executed, false);
+  openList = [];
+  await app.loadOpenVerdicts();
+  assert.equal(get("executed").value, "false");
+  assert.equal(JSON.parse(get("json").textContent).executed, false);
+  const r8m1Rev = { ...open, verdict_id: "ver_r8_m1_rev", fill_price: "missing", executed: true };
+  openList = [r8m1Rev];
+  await app.loadOpenVerdicts();
+  openList = [];
+  await app.loadOpenVerdicts();
+  const r8m1RevOpenBefore = openCalls;
+  detailResponse = { ...r8m1Rev, executed: false };
+  await app.openDetail(r8m1Rev.verdict_id);
+  await tick();
+  assert.equal(get("executed").value, "false");
+  assert.equal(JSON.parse(get("json").textContent).executed, false);
+  assert.equal(openCalls, r8m1RevOpenBefore);
+  const r8RowA = { ...open, verdict_id: "ver_r8_a", fill_price: "missing", executed: true };
+  const r8RowB = { ...open, verdict_id: "ver_r8_b", fill_price: "missing", executed: true };
+  verdictList = openList = [r8RowA, r8RowB];
+  await app.loadOpenVerdicts();
+  await app.loadVerdicts();
+  openList = [r8RowB];
+  await app.loadOpenVerdicts();
+  assert.equal(get("rows").children[0].children[3].firstChild, "enter · atualizando…");
+  assert.equal(get("rows").children[1].children[3].firstChild, "enter · aberta");
+  const r8CallsAfterA = verdictCalls;
+  openList = [];
+  verdictList = [{ ...r8RowA, executed: true }, { ...r8RowB, executed: false }];
+  await app.loadOpenVerdicts();
+  await tick();
+  assert.ok(verdictCalls > r8CallsAfterA);
+  assert.equal(get("rows").children[1].children[3].firstChild, "enter · pendente");
   const r6Sub = { ...open, verdict_id: "ver_r6_sub" };
   detailResponse = r6Sub;
   openList = [r6Sub];
@@ -1421,12 +1653,15 @@ assert.match(get("pairSummary").children[1].textContent, /Executadas/);
     object[key] = old;
   }
   trade.volume.volume_regime = "normal";
-  for (const [object, key, value] of [[plan, "status", "closed"],
-    [f.marking, "plan_id", "other"], [trade.management, "reasons", ["plan_not_active"]]]) {
+  for (const [object, key, value, expected] of [
+    [plan, "status", "closed", "Stop observado anteriormente em 110.55 (ver_trade) — conferir posição · Posição aberta em plano inativo (ver_trade) · Entrada atrasada"],
+    [f.marking, "plan_id", "other", "Stop observado anteriormente em 110.55 (ver_trade) — conferir posição · Posição aberta fora deste plano (ver_trade) · Entrada atrasada"],
+    [trade.management, "reasons", ["plan_not_active"], "Stop observado anteriormente em 110.55 (ver_trade) — conferir posição · Posição aberta em plano inativo (ver_trade) · Entrada atrasada · plan_not_active"],
+  ]) {
     const old = object[key];
     object[key] = value;
     await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
-    beforeEntry(key === "reasons" ? "Entrada atrasada · plan_not_active" : undefined);
+    beforeEntry(expected);
     object[key] = old;
   }
   plan.side = "buy";
@@ -1482,15 +1717,115 @@ assert.match(get("pairSummary").children[1].textContent, /Executadas/);
   await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
   get("manual").onsubmit({ preventDefault() {}, target: get("manual") });
   await tick();
-  beforeEntry();
+  beforeEntry("Posição aberta neste plano (ver_manual_check) · Entrada atrasada");
   assert.equal(app.activePlan, undefined);
   currentDossier = snapshot;
   verdictList = [approved];
   get("auto").onclick();
   await tick();
   await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
+  {
+    // R8-M3: plan_not_active still surfaces open-position stop breach and inactive-plan notice.
+    const m3 = { ...approved, plan_id: plan.plan_id, dossier_id: "previous", verdict_id: "ver_r8_m3",
+      action: "enter", executed: true, side: "sell", created_at: "2026-12-10T20:00:00Z",
+      fill_price: 107, entry: 106, target_label: "T1", target: 90, stop: 110,
+      closed_at: "missing", close_price: "missing", manual_result_r: "missing" };
+    const baseDossier = { ...structuredClone(snapshot), price_source: source, asof_utc: to,
+      fimathe: { ...structuredClone(snapshot.fimathe), state: "sell_triggered", side_resolved: "sell",
+        marking: { plan_id: plan.plan_id }, consumed: { late_flag: false } },
+      management: { active: false, status: "missing", alerts: [], reasons: ["plan_not_active"] },
+      price: { bid: 110.5, ask: 111, spread: 0.5, quote_time_utc: to } };
+    formatPrice = charts.price;
+    currentDossier = baseDossier;
+    openList = [m3];
+    await Promise.all([app.loadDossier(), app.loadOpenVerdicts()]);
+    assert.equal(get("decision").dataset.tone, "red");
+    assert.equal(get("signal").textContent, "Posição aberta · Stop ultrapassado");
+    assert.match(get("reason").textContent, /Stop registrado ultrapassado.*ver_r8_m3.*107,00.*110,00.*Plano inativo/);
+    assert.match(get("orphanOpen").firstChild.textContent, /neste plano \(inativo\).*Stop ultrapassado/);
+    delayNext("health")({ status: 500 });
+    await app.refresh();
+    assert.equal(get("decision").dataset.tone, "red");
+    assert.equal(get("signal").textContent, "Posição aberta · Stop ultrapassado");
+    assert.match(get("reason").textContent, /Saúde da API indisponível.*ver_r8_m3/);
+    assert.equal(get("journal").hidden, true);
+    app.health(live);
+    currentDossier = undefined;
+    await app.loadDossier();
+    assert.match(get("reason").textContent, /Dossiê indisponível.*Stop observado anteriormente em 111,00.*ver_r8_m3/);
+    currentDossier = { ...baseDossier, price: { bid: 107.5, ask: 108, spread: 0.5, quote_time_utc: to } };
+    await app.loadDossier();
+    assert.equal(get("decision").dataset.tone, "amber");
+    assert.match(get("reason").textContent, /Stop observado anteriormente em 111,00.*Posição aberta em plano inativo \(ver_r8_m3\)/);
+    checkStep("opJournal", "! Stop observado", "gold");
+    assert.match(get("managementHint").textContent, /111,00.*ver_r8_m3.*\(plano inativo\)/);
+    assert.doesNotMatch(get("reason").textContent, /Fluxo não confirmado/);
+    openList = [{ ...m3, verdict_id: "ver_r8_m3_clean" }];
+    await app.loadOpenVerdicts();
+    assert.equal(get("decision").dataset.tone, "amber");
+    assert.match(get("reason").textContent, /Posição aberta em plano inativo \(ver_r8_m3_clean\)/);
+    assert.doesNotMatch(get("reason").textContent, /Fluxo não confirmado/);
+    currentDossier = { ...baseDossier, price_source: "twelvedata" };
+    openList = [{ ...m3, verdict_id: "ver_r8_m3_fb", plan_id: "other" }];
+    await Promise.all([app.loadDossier(), app.loadOpenVerdicts()]);
+    assert.equal(get("decision").dataset.tone, "amber");
+    assert.match(get("reason").textContent, /Posição aberta fora deste plano/);
+    currentDossier = { ...baseDossier, price: { bid: 110.5, ask: 111, spread: 0.5,
+      quote_time_utc: "2026-12-10T19:59:00Z", last_bar_close_utc: "2026-12-10T19:45:00Z" } };
+    openList = [{ ...m3, verdict_id: "ver_r8_m3_pre" }];
+    await Promise.all([app.loadDossier(), app.loadOpenVerdicts()]);
+    assert.notEqual(get("signal").textContent, "Posição aberta · Stop ultrapassado");
+    assert.equal(get("decision").dataset.tone, "amber");
+    // R8-B3: stale Friday health market_open=false without dossier across DST transitions.
+    currentDossier = undefined;
+    openList = [m3];
+    await Promise.all([app.loadDossier(), app.loadOpenVerdicts()]);
+    for (const [friday, beforeReopen, atReopen, afterReopen] of [
+      ["2026-03-06T22:05:00Z", "2026-03-08T21:59:59Z", "2026-03-08T22:00:00Z", "2026-03-08T22:05:00Z"],
+      ["2026-10-30T21:05:00Z", "2026-11-01T22:59:59Z", "2026-11-01T23:00:00Z", "2026-11-01T23:05:00Z"],
+    ]) {
+      app.health({ ...live, market_open: false, time_utc: friday });
+      fixedNow = Date.parse(beforeReopen);
+      app.countdown();
+      assert.equal(get("decision").dataset.tone, "red");
+      assert.equal(get("signal").textContent, "Posição aberta · Mercado fechado");
+      checkStep("opSession", "! Fechado", "negative");
+      fixedNow = Date.parse(atReopen);
+      app.countdown();
+      assert.equal(get("decision").dataset.tone, "amber");
+      assert.equal(get("signal").textContent, "Posição aberta · Sem dossiê");
+      assert.match(get("reason").textContent, /Sessão reaberta às 18h NY — atualizar dados/);
+      checkStep("opSession", "! Atualizar", "gold");
+      assert.match(get("pause").textContent, /Sessão reaberta às 18h NY/);
+      assert.equal(get("market").textContent, "Reabertura pendente de atualização");
+      fixedNow += (23 * 60 - 10) * 60000;
+      app.countdown();
+      assert.equal(get("decision").dataset.tone, "red");
+      assert.match(get("reason").textContent, /Pausa 17h NY em 10 min.*Sessão reaberta/);
+      assert.equal(get("market").textContent, "Dados desatualizados");
+      fixedNow = Date.parse(afterReopen);
+      app.health({ ...live, market_open: false, time_utc: afterReopen });
+      app.countdown();
+      assert.equal(get("decision").dataset.tone, "red");
+      assert.equal(get("signal").textContent, "Posição aberta · Mercado fechado");
+    }
+    fixedNow = Date.parse("2026-12-25T15:00:00Z");
+    app.health({ ...live, market_open: false, time_utc: "2026-12-25T14:55:00Z" });
+    app.countdown();
+    assert.equal(get("decision").dataset.tone, "red");
+    assert.equal(get("signal").textContent, "Posição aberta · Mercado fechado");
+    fixedNow = undefined;
+    formatPrice = String;
+    app.health(live);
+    currentDossier = snapshot;
+    openList = undefined;
+    verdictList = [approved];
+    await app.loadDossier();
+    await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
+  }
 }
 await get("savePlan").onclick();
+assert.match(get("planWarning").textContent, /lado oposto \(Venda · sell\) continuará ativo em segundo plano/);
 assert.match(get("planWarning").textContent, /^Salvar Compra .*Substituirá p1/);
 assert.equal(get("closeControls").hidden, true);
 assert.equal(writes.length, 0);
@@ -1510,14 +1845,14 @@ assert.deepEqual(writes[0].body.expected_open_verdict_ids, []);
 assert.equal(get("closePlan").hidden, false);
 assert.equal(get("closeControls").hidden, true);
 get("closeReason").value = "manual";
-get("closePlan").onclick();
+await get("closePlan").onclick();
 assert.equal(get("closeControls").hidden, false);
 assert.equal(get("planWarning").textContent, "Fechar plano p2 · manual?");
 get("cancelPlan").onclick();
 assert.ok(get("planConfirm").hidden && get("closeControls").hidden);
-get("closePlan").onclick();
+await get("closePlan").onclick();
 get("closeReason").value = "tp1";
-get("closeReason").onchange();
+await get("closeReason").onchange();
 assert.equal(get("planConfirm").hidden, false);
 assert.equal(get("closeControls").hidden, false);
 assert.equal(writes.length, 1);
@@ -1567,6 +1902,19 @@ assert.equal(get("planWarning").textContent, "Fechar plano p2 · tp1?");
 }
 await get("confirmPlan").onclick();
 assert.deepEqual(writes[1], { path: "/v1/fimathe/plans/p2/close", body: { reason: "tp1", expected_open_verdict_ids: [] } });
+
+// R9-M5: all IDs for the plan must be acknowledged even when the global list is truncated.
+openList = Array.from({ length: 101 }, (_, i) => ({ ...approved, action: "enter", executed: true,
+  plan_id: "p2", verdict_id: "r9_" + i, side: "buy", entry: 100, stop: 90, target: 110, created_at: to }));
+const beforePlanIds = planIdsCalls;
+await get("closePlan").onclick();
+assert.match(get("planWarning").textContent, /101 operações abertas continuarão pendentes/);
+await get("confirmPlan").onclick();
+assert.equal(planIdsCalls, beforePlanIds + 2);
+assert.deepEqual(writes.pop().body.expected_open_verdict_ids, openList.map(v => v.verdict_id).sort());
+assert.equal(get("planConfirm").hidden, true);
+openList = undefined;
+await app.loadOpenVerdicts();
 
 const submit = () => get("record").onsubmit({ preventDefault() {} });
 get("targetLabel").value = "T1";
@@ -1744,6 +2092,7 @@ get("manual").onsubmit({ preventDefault() {}, target: get("manual") });
 await tick();
 await get("prepare").onclick();
 assert.match(persisted.at(-1), /persist=true&cr_low=95&cr_high=105&side=buy&cr_mode=manual/);
+assert.match(get("snapshot").textContent, /Consulta manual .*sem vínculo ao plano ativo/);
 assert.equal(get("sideChoice").hidden, false);
 assert.equal(get("passOnly").hidden, false);
 get("recordSide").value = "sell";
@@ -1756,6 +2105,17 @@ assert.equal(get("submitRecord").disabled, false);
 assert.match(get("targetHint").textContent, /Ação pass:.*T1/);
 assert.match(get("gatePreview").textContent, /state_triggered_same_side · stop_suggestion_present/);
 await get("cancelRecord").onclick();
+for (const state of ["invalidated", "no_cr", "buy_triggered"]) {
+  currentDossier.fimathe.state = state;
+  currentDossier.fimathe.state_detail = { invalidated: state === "buy_triggered" };
+  await app.loadDossier();
+  await get("prepare").onclick();
+  assert.equal(get("passOnly").hidden, false);
+  get("action").value = "wait_retest";
+  get("record").oninput();
+  assert.match(get("gatePreview").textContent, /exige action = pass/);
+  await get("cancelRecord").onclick();
+}
 currentDossier = snapshot;
 await app.loadDossier();
 await get("prepare").onclick();
@@ -1811,13 +2171,54 @@ get("auto").onclick();
 await tick();
 assert.equal(app.activePlan, plan);
 testPlans = false;
+fixedNow = Date.parse(to) - 180000;
+for (const [header, seconds] of [["0", 1], ["7", 7], ["bad", 60], [new Date(fixedNow + 76000).toUTCString(), 8]]) {
+  delayNext("probe")({ status: 429, headers: { get: () => header } });
+  await assert.rejects(app.api("probe"), new RegExp("Aguarde " + seconds + " s"));
+  fixedNow += seconds * 1000;
+}
+fixedNow = Date.parse(to) - 2000;
+await probe([429], [], /429/);
+fixedNow = undefined;
 const pendingChart = app.loadBars(source, to);
 app.showDetail({ ...approved, side: "buy", entry: 100, stop: 90, close_price: 105 });
 assert.ok(get("resultPreview").textContent);
+// R8-M2: late /health 200 after 401 does not reactivate UI or trigger queries; key is cleared.
+// R9-B1: a transport failure after logout never starts a retry timer.
+const lateFailure = Promise.withResolvers();
+deferred.set("/v1/late", lateFailure.promise);
+const lateRequest = app.api("late");
+const lateHealth = delayNext("health");
+const pendingRefresh = app.refresh();
 responses = [401];
 await assert.rejects(app.api("probe"), /401/);
+const delaysBeforeFailure = delays.length;
+lateFailure.reject(new TypeError("offline"));
+await assert.rejects(lateRequest, { status: 401 });
+assert.equal(delays.length, delaysBeforeFailure);
 assert.equal(get("resultPreview").textContent, "");
 assert.equal(app.activePlan, undefined);
+assert.equal(get("credentials").hidden, false);
+assert.equal(get("journal").hidden, true);
+assert.equal(get("detail").hidden, true);
+assert.equal(get("filter").disabled, true);
+assert.equal(get("edit").disabled, true);
+const r8DossierBefore = dossierCalls, r8VerdictBefore = verdictCalls, r8OpenBefore = openCalls;
+lateHealth(reply(live));
+await pendingRefresh;
+assert.equal(dossierCalls, r8DossierBefore);
+assert.equal(verdictCalls, r8VerdictBefore);
+assert.equal(openCalls, r8OpenBefore);
+assert.equal(get("journal").hidden, true);
+assert.equal(get("credentials").hidden, false);
+assert.equal(get("updated").textContent, "Sem conexão");
+attempts.length = 0;
+await assert.rejects(app.api("probe"), /Informe uma chave de acesso/);
+assert.equal(attempts.length, 0);
+await app.refresh();
+assert.equal(dossierCalls, r8DossierBefore);
+assert.equal(verdictCalls, r8VerdictBefore);
+assert.equal(openCalls, r8OpenBefore);
 const lateBars = requests.at(-1);
 lateBars.send({ ...bars, tf: new URL(lateBars.path, "https://test").searchParams.get("tf") });
 await pendingChart;
@@ -1841,7 +2242,6 @@ assert.equal(get("opJournalNote").textContent, "");
 assert.equal(get("opSummary").textContent, "Sem dossiê");
 assert.equal(get("delayMeter").children.length, 0);
 app.renderDossier({ data: snapshot });
-await probe([429], [], /429/);
 
 
 for (const [minutes, label] of [[4610, "em 3d 4h"], [1440, "em 1d"], [105, "em 1h 45min"],
@@ -2228,6 +2628,28 @@ assert.equal(get("adxLabel").hidden, true);
   f.stop_suggestion.buffer_rule = "trigger_bar_spread * 1.0 (confirmado_pelo_usuario)";
   app.renderManualPreview();
   assert.equal(preview.children[2].textContent, "Stop vigente no gráfico: 86.01 (spread congelado no gatilho).");
+  const lastClose = data.price.last_close_m15;
+  data.price.last_close_m15 = 100;
+  const originalCr = f.cr;
+  f.cr = { ...originalCr, cr_low: 4100.03, cr_high: 4101.03 };
+  get("cr_low").value = "4100.025";
+  get("cr_high").value = "4101.03";
+  f.trigger = { occurred: true };
+  f.stop_suggestion.price = 4099.88;
+  app.renderManualPreview();
+  assert.match(values()[0], /^Largura US\$ 1 /);
+  assert.deepEqual(values().slice(1), ["ZN 4102.03", "Stop simulado ≈ 4099.88", "T1 4103.03",
+    "T2 4104.03", "Risco na ZN ≈ US$ 2.15"]);
+  f.cr = originalCr;
+  f.stop_suggestion.price = 86.01;
+  get("cr_low").value = "90.004";
+  get("cr_high").value = "110.002";
+  f.trigger = { occurred: true };
+  app.renderManualPreview();
+  assert.equal(values()[2], "Stop simulado ≈ 86.01");
+  assert.equal(values()[5], "Risco na ZN ≈ US$ 43.99");
+  assert.ok(badges(preview.children[1]).some(([tone, label]) => tone === "badge muted" && label === "Na linha dos 50%"));
+  data.price.last_close_m15 = lastClose;
   get("side").value = "sell";
   app.renderManualPreview();
   assert.equal(preview.children.length, 2);
@@ -2249,5 +2671,53 @@ assert.equal(get("adxLabel").hidden, true);
   assert.equal(summary.textContent, "");
   app.channelGuidance();
   assert.equal(tips.children.length, 0);
+}
+app.testKey = "test";
+app.health(live);
+app.testData = {};
+app.controls();
+assert.ok(get("closePlan").hidden);
+app.renderDossier({ data: snapshot, plan: { ...plan, valid_until: to } });
+assert.match(get("plan").title, /válido até .* BRT$/);
+assert.doesNotMatch(get("plan").textContent, /válido até/);
+delayNext("health")({ status: 403 });
+await assert.rejects(app.api("health"), { status: 403 });
+app.testKey = "test";
+delayNext("health")({ status: 403 });
+await app.refresh();
+assert.match(get("error").textContent, /403 · A leitura requer uma chave read ou verdicts/);
+await assert.rejects(app.api("probe"), /Informe uma chave/);
+assert.equal(get("journal").hidden, true);
+// R11-M1: a primeira lista completa falha e só a lista recente conhece a posição.
+app.testKey = "test";
+app.health(live);
+get("filter").value = "all";
+app.testVerdictAccess = true;
+verdictStatus = 200;
+const partial = structuredClone(snapshot);
+partial.price = { bid: 104, ask: 104.5, spread: 0.5, last_close_m15: 100 };
+partial.price_source = source;
+partial.fimathe.state = "sell_triggered";
+partial.fimathe.marking = { plan_id: plan.plan_id };
+app.renderDossier({ data: partial, plan });
+verdictList = [{ ...approved, verdict_id: "partial_stop", plan_id: "other", price_source: source,
+  action: "enter", executed: true, side: "sell", created_at: to, fill_price: 99, entry: 98,
+  target: 90, stop: 103, closed_at: "missing", close_price: "missing", manual_result_r: "missing" }];
+openList = null;
+await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
+for (const failed of [false, true]) {
+  if (failed) {
+    delayNext("health")({ status: 500 });
+    await app.refresh();
+    assert.equal(get("market").textContent, "Sem dados");
+    assert.match(get("reason").textContent, /Saúde da API indisponível.*Posições abertas desatualizadas/);
+    assert.ok(get("journal").hidden && get("prepare").disabled && get("savePlan").hidden);
+  }
+  assert.equal(get("decision").dataset.tone, "red");
+  assert.equal(get("signal").textContent, "Posição aberta · Stop ultrapassado");
+  checkStep("opJournal", "! Stop em outra posição", "negative");
+  assert.equal(get("management").dataset.tone, "red");
+  assert.equal(get("orphanOpen").hidden, false);
+  assert.match(get("orphanOpen").firstChild.textContent, /partial_stop.*Stop ultrapassado/);
 }
 if (process.argv.includes("--indicators")) console.log(JSON.stringify({ list, points }));

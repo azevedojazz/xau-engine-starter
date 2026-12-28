@@ -2,8 +2,10 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from tests.foundation.conftest import FakeClock, hdr
+from xau.models import QuoteRow, SourceStatus
 from xau.services.bars_repo import latest_quote
 
 Q = {
@@ -47,9 +49,20 @@ def test_quote_rejections(client: TestClient) -> None:
 
 
 def test_old_quotes_pruned(client: TestClient, app: FastAPI, clock: FakeClock) -> None:
-    client.post("/v1/ingest/quote", headers=hdr("ingest"), json={**Q, "time_server": "2026-12-01 10:00:00"})
-    client.post("/v1/ingest/quote", headers=hdr("ingest"), json=Q)
+    assert client.post("/v1/ingest/quote", headers=hdr("ingest"), json=Q).json()["stored"]
+    clock.advance(days=8)
+    fresh = {**Q, "time_server": "2026-12-18 22:41:05"}
+    assert client.post("/v1/ingest/quote", headers=hdr("ingest"), json=fresh).json()["stored"]
     with app.state.sessionmaker() as s:
-        assert (
-            latest_quote(s, "XAUUSD", datetime(2026, 12, 1, 8, 5, tzinfo=UTC), timedelta(minutes=10)) is None
-        )
+        assert s.scalars(select(QuoteRow.time_utc)).all() == [datetime(2026, 12, 18, 20, 41, 5, tzinfo=UTC)]
+
+
+def test_quote_older_than_retention_rejected(client: TestClient, app: FastAPI) -> None:
+    old = {**Q, "time_server": "2026-11-30 22:41:05"}
+    response = client.post("/v1/ingest/quote", headers=hdr("ingest"), json=old)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "quote_too_old"
+    with app.state.sessionmaker() as s:
+        assert s.scalar(select(QuoteRow)) is None
+        status = s.get(SourceStatus, "quote.mt5_push")
+        assert status is None or status.last_ok_at is None

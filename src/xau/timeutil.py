@@ -41,6 +41,16 @@ def ensure_utc(dt: datetime) -> datetime:
     return dt.astimezone(UTC)
 
 
+MIN_UTC: Final = datetime(1970, 1, 1, tzinfo=UTC)
+MAX_UTC: Final = datetime(2100, 1, 1, tzinfo=UTC)
+
+
+def bounded_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None or dt.utcoffset() is None or not MIN_UTC <= dt <= MAX_UTC:
+        raise ValueError("time outside supported UTC range")
+    return ensure_utc(dt)
+
+
 def utcnow() -> datetime:
     dt = datetime.now(UTC)
     return dt.replace(microsecond=(dt.microsecond // 1000) * 1000)
@@ -64,7 +74,10 @@ def server_to_utc(server_naive: datetime, server_utc_offset_min: int) -> datetim
     """Converte o horário "de parede" do servidor da corretora para UTC aware usando o offset medido."""
     if server_naive.tzinfo is not None:
         raise ValueError("server time must be naive (wall clock of the broker server)")
-    return (server_naive - timedelta(minutes=server_utc_offset_min)).replace(tzinfo=UTC)
+    try:
+        return bounded_utc((server_naive - timedelta(minutes=server_utc_offset_min)).replace(tzinfo=UTC))
+    except OverflowError as exc:
+        raise ValueError("invalid server time") from exc
 
 
 def utc_to_server(dt: datetime, server_utc_offset_min: int) -> datetime:

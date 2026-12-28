@@ -7,9 +7,10 @@ import time
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+from xau.api.params import _reject_bool
 from xau.auth import Principal, require_scope
 from xau.calc.types import Timeframe
 from xau.collectors.ff_calendar import SNAPSHOT_SOURCE, ingest_ff_payload
@@ -22,19 +23,21 @@ from xau.settings import Settings
 router = APIRouter(prefix="/v1/ingest", tags=["ingest"])
 
 SourceName = Annotated[str, Field(pattern=r"^[a-z0-9_]{1,32}$")]
-OffsetMin = Annotated[int, Field(ge=-720, le=840, multiple_of=15)]
+OffsetMin = Annotated[int, Field(ge=-720, le=840, multiple_of=15), BeforeValidator(_reject_bool)]
+Price = Annotated[float, BeforeValidator(_reject_bool)]
+Count = Annotated[int, BeforeValidator(_reject_bool)]
 
 
 class BarIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     open_time_server: Annotated[str, Field(min_length=10, max_length=32)]
-    o: float
-    h: float
-    l: float  # noqa: E741
-    c: float
-    tick_volume: int = 0
-    spread_points: int | None = None
+    o: Price
+    h: Price
+    l: Price  # noqa: E741
+    c: Price
+    tick_volume: Count = 0
+    spread_points: Count | None = None
 
 
 class BarsIn(BaseModel):
@@ -55,8 +58,8 @@ class QuoteIn(BaseModel):
     source: SourceName = "mt5_push"
     time_server: Annotated[str, Field(min_length=10, max_length=32)]
     server_utc_offset_min: OffsetMin
-    bid: float
-    ask: float
+    bid: Price
+    ask: Price
 
 
 def _check_symbol(settings: Settings, symbol: str) -> None:

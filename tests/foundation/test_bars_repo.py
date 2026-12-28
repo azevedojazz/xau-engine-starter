@@ -130,3 +130,10 @@ def test_get_bars_validation(client: TestClient) -> None:
     assert r.status_code == 422 and "offset" in r.json()["error"]["message"]
     assert client.get("/v1/bars/xauusd", headers=hdr("ingest")).status_code == 403
     assert client.get("/v1/bars/xauusd").status_code == 401
+
+
+def test_extreme_to(client: TestClient) -> None:
+    for year in ("0001", "1969", "9999"):
+        params = {"to": year + "-01-01T00:00:00Z"}
+        r = client.get("/v1/bars/xauusd", headers=hdr("read"), params=params)
+        assert r.status_code == 422 and r.json()["error"]["code"] == "validation_error"

@@ -8,8 +8,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from datetime import datetime
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -21,6 +21,7 @@ from xau.db import VERDICT_WRITE_ADVISORY_LOCK_KEY, acquire_write_lock
 from xau.models import VERDICT_MUTABLE_COLUMNS, DossierRow, VerdictRow
 from xau.services.gate import Answers, CoherenceError, GateConfig, GateIn, check_coherence
 from xau.services.outcomes import resolve_enter_levels
+from xau.timeutil import ensure_utc
 
 Price = float | Literal["missing"] | None
 
@@ -81,7 +82,7 @@ class VerdictPatch(BaseModel):
     fill_price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     close_price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     closed_at: datetime | None = None
-    manual_result_r: float | None = Field(default=None, allow_inf_nan=False)
+    manual_result_r: float | None = Field(default=None, ge=-1000, le=1000, allow_inf_nan=False)
 
     @field_validator("fill_price", "close_price", "manual_result_r", mode="before")
     @classmethod
@@ -201,7 +202,9 @@ def create_verdict(
     return row
 
 
-def patch_verdict(session: Session, verdict_id: str, patch: VerdictPatch) -> VerdictRow:
+def patch_verdict(
+    session: Session, verdict_id: str, patch: VerdictPatch, now: datetime | None = None
+) -> VerdictRow:
     acquire_write_lock(session, VERDICT_WRITE_ADVISORY_LOCK_KEY)
     row = session.get(VerdictRow, verdict_id)
     if row is None:
@@ -212,6 +215,17 @@ def patch_verdict(session: Session, verdict_id: str, patch: VerdictPatch) -> Ver
     for name, value in changes.items():
         if value is None:
             raise VerdictError(422, "validation_error", f"{name}: null is not allowed")
+    if patch.closed_at is not None:
+        origin = row
+        seen = {verdict_id}
+        while origin.supersedes and origin.supersedes not in seen:
+            seen.add(origin.supersedes)
+            parent = session.get(VerdictRow, origin.supersedes)
+            if parent is None:
+                break
+            origin = parent
+        if not ensure_utc(origin.created_at) <= patch.closed_at <= ensure_utc(now or datetime.now(UTC)):
+            raise VerdictError(422, "validation_error", "closed_at must be between original creation and now")
     fields = ("fill_price", "close_price", "closed_at", "manual_result_r")
     if changes.get("executed", row.executed) is not True and any(
         changes.get(name, getattr(row, name)) is not None for name in fields
@@ -292,7 +306,25 @@ def _plan_id(payload: dict[str, Any]) -> str:
     return plan_id if isinstance(plan_id, str) and plan_id else MISSING
 
 
+def _price_source(payload: dict[str, Any]) -> str:
+    instrument = payload.get("instrument")
+    source = payload.get("price_source") or (
+        instrument.get("price_source") if isinstance(instrument, dict) else None
+    )
+    return source if isinstance(source, str) and source.strip() else MISSING
+
+
 def plan_ids_by_dossier(session: Session, dossier_ids: Sequence[str]) -> dict[str, Any]:
+    return _dossier_fields(session, dossier_ids, _plan_id)
+
+
+def price_sources_by_dossier(session: Session, dossier_ids: Sequence[str]) -> dict[str, Any]:
+    return _dossier_fields(session, dossier_ids, _price_source)
+
+
+def _dossier_fields(
+    session: Session, dossier_ids: Sequence[str], extract: Callable[[dict[str, Any]], str]
+) -> dict[str, Any]:
     if not dossier_ids:
         return {}
     rows = session.execute(
@@ -300,23 +332,23 @@ def plan_ids_by_dossier(session: Session, dossier_ids: Sequence[str]) -> dict[st
             DossierRow.dossier_id.in_(list(dict.fromkeys(dossier_ids)))
         )
     )
-    plans: dict[str, Any] = {}
-    for dossier_id, payload in rows:
-        plans[dossier_id] = _plan_id(payload)
-    return plans
+    return {dossier_id: extract(payload) for dossier_id, payload in rows}
 
 
 def _m(v: Any) -> Any:
     return MISSING if v is None else v
 
 
-def verdict_out(row: VerdictRow, superseded: Sequence[str] = (), plan_id: Any = MISSING) -> dict[str, Any]:
+def verdict_out(
+    row: VerdictRow, superseded: Sequence[str] = (), plan_id: Any = MISSING, price_source: Any = MISSING
+) -> dict[str, Any]:
     return {
         "verdict_id": row.verdict_id,
         "created_at": row.created_at,
         "created_by": _m(row.created_by),
         "dossier_id": row.dossier_id,
         "plan_id": _m(plan_id),
+        "price_source": _m(price_source),
         "dossier_sha256": _m(row.dossier_sha256),
         "side": _m(row.side),
         "action": row.action,

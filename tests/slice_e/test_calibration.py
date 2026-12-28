@@ -3,7 +3,7 @@
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import insert, update
 
 from tests.foundation.test_dossier import _row
 from tests.slice_e.conftest import dossier_payload, hdr, insert_dossier
@@ -11,7 +11,8 @@ from tests.slice_e.test_verdicts import DOS, body, failed_gate, post
 from xau.calc.fimathe.result import missing_paths
 from xau.calc.types import MISSING, Bar, utc
 from xau.models import BarRow, VerdictRow
-from xau.services.outcomes import label_outcome
+from xau.services.calibration import _stats
+from xau.services.outcomes import Outcome, label_outcome
 
 PATH = "/v1/calibration/weekly"
 START = utc(2026, 12, 10, 16)
@@ -46,6 +47,13 @@ def test_outcome_first_touch_and_excursions(direction):
     stopped = label_outcome(row, payload, [tie, bar(2, 15, 1)])
     assert stopped.hit_stop_first and not stopped.hit_t1_first and not stopped.hit_t2_first
     assert (stopped.green, stopped.green_t2, stopped.r_multiple) == (False, False, -1)
+    for incomplete in (
+        label_outcome(row, payload, [tie, bar(3, 15, 1)]),
+        label_outcome(row, payload, [tie], START + timedelta(hours=1)),
+    ):
+        assert incomplete.hit_stop_first and incomplete.r_multiple == -1
+        assert not incomplete.hit_t1_first and not incomplete.hit_t2_first
+        assert incomplete.mfe_atr == incomplete.mae_atr == MISSING
     partial = label_outcome(row, payload, [first, tie])
     assert (partial.green, partial.green_t2, partial.r_multiple) == (True, False, -1)
     timeout = label_outcome(row, payload, [bar(0, 3, 1, 2)])
@@ -208,6 +216,12 @@ def test_weekly_report_and_markdown(client, factory, clock, settings):
     assert data["monotonic_check"]["higher_buckets_win_more"] is False
     assert data["warnings"] == []
 
+    with factory.begin() as session:
+        session.execute(update(VerdictRow).where(VerdictRow.executed.is_(True)).values(manual_result_r=1e308))
+    legacy = client.get(PATH, headers=hdr("read"), params=params).json()
+    assert legacy["manual_vs_mechanical"]["avg_manual_r"] == 1e308
+    assert client.get(PATH + ".md", headers=hdr("read"), params=params).status_code == 200
+
 
 def test_empty_missing_and_scopes(client, clock, factory):
     clock.now = utc(2027, 1, 5)
@@ -341,3 +355,11 @@ def test_weekly_neutral_or_legacy_context(client, clock, factory, tf):
     clock.advance(hours=1)
     data = client.get(PATH, headers=hdr("read"), params={"week": "2026-W50", "horizon_h": 1}).json()
     assert data["enter_by_htf_alignment"]["unknown"]["n"] == 1
+
+
+def test_legacy_extreme_outcome_stats():
+    outcome = Outcome("T1", True, False, False, 1e308, float("inf"), -1e308)
+    stats = _stats([outcome, outcome], 1)
+    assert stats["avg_mfe_atr"] == 1e308
+    assert stats["avg_mae_atr"] == MISSING
+    assert stats["avg_r"] == -1e308
