@@ -155,11 +155,23 @@
       <p class="error" id="dossierError" role="alert"></p>
     </section>
 
+    <section class="panel observation" id="breakout" hidden>
+      <div>
+        <h2>Contexto do rompimento · M15</h2>
+        <div id="breakoutFacts"></div>
+      </div>
+      <div>
+        <h2>H1 · EMA20/50 e EMA50/200</h2>
+        <b id="doubleH1"></b>
+        <small class="muted">Evidência em M30 · leitura exploratória em M15, sem efeito no gate</small>
+      </div>
+    </section>
     <div class="cards">
       <section class="panel">
         <h2>Volume · RVOL</h2>
         <small class="muted">M15</small>
         <div class="line"><strong id="rvol">—</strong><span class="badge" id="volumeRegime"></span></div>
+        <b class="reference" id="volumeRef"></b>
         <svg id="volumeMeter" viewBox="0 0 200 22" aria-hidden="true"></svg>
         <small class="scale"><span>Fraco</span><span>Média 1,0x</span><span>Forte</span></small>
       </section>
@@ -170,6 +182,7 @@
           <strong id="atr">—</strong><span class="badge" id="volatility"></span>
           <svg id="spark" viewBox="0 0 96 28" role="img" aria-label="Histórico de ATR relativo M15"></svg>
         </div>
+        <b class="reference" id="atrRef"></b>
         <svg id="atrMeter" viewBox="0 0 200 14" aria-hidden="true"></svg>
         <small class="scale"><span>Comprimida</span><span>Normal</span><span>Expandindo</span></small>
       </section>
@@ -254,6 +267,7 @@
         <tbody id="rows"></tbody>
       </table></div>
       <div id="detail" hidden>
+        <div id="frozenFacts"></div>
         <div class="line"><strong id="selected"></strong><button class="end" id="dismiss">Fechar detalhe</button></div>
         <p id="summary"></p>
         <details><summary>Respostas e dados do veredito</summary><pre id="json"></pre></details>
@@ -294,6 +308,7 @@
       </table></div>
       <div id="pairSummary"></div>
       <small>pass + wait_retest · cenário hipotético</small>
+      <div id="filterSummary"></div>
       <p id="reportError" class="error" role="alert"></p>
     </details>
     <details>

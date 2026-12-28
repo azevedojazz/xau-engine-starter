@@ -197,6 +197,7 @@ def test_example_geometry_metrics_and_persistence(client: TestClient, app: FastA
     assert f["marking"]["start_utc"] == "2026-12-09T20:30:00Z"
     assert f["marking"]["start_server_time"] == "2026-12-09T22:30:00+02:00"
     assert body["instrument"]["server_utc_offset_min"] == 120
+    assert body["observation"]["body_source"] == "trigger"
     assert body["volatility"]["atr14_h1"] > 0
     assert body["volatility"]["atr_vs_30d_median_m15"] > 1
     assert all(body["trend"][tf]["state"] != MISSING for tf in ("h1", "h4", "d1"))
@@ -631,6 +632,7 @@ def test_configured_lookback_atr_and_broker_metadata(db_path: Path, tmp_path: Pa
                 "atr_ratio_20": MISSING,
                 "volatility_regime": MISSING,
                 "trigger_body_to_atr": 0.0,
+                "body_source": "last",
             }
             assert "spread_warn" in body["data_quality"]["warnings"]
     finally:
@@ -815,3 +817,18 @@ def test_execution_sell_and_closed_htf_only(client: TestClient, app: FastAPI) ->
     assert trend["ema200"] == 4200.5
     invalid = _dossier(client, **MANUAL)
     assert set(invalid["execution"].values()) == {MISSING}
+
+
+def test_double_h1_closed_asof_and_source(client: TestClient, app: FastAPI) -> None:
+    end = AT.replace(minute=0, second=0)
+    rows = [_row(end - timedelta(hours=200 - i), 4000 + i, "H1") for i in range(200)]
+    _seed(app, _row(end, 100, "H1"), *rows[1:], {**rows[0], "source": "twelvedata"})
+    before = _dossier(client, **MANUAL)
+    assert before["observation"]["h1_direction"] == MISSING
+    _seed(app, rows[0])
+    after = _dossier(client, **MANUAL)
+    assert after["observation"]["h1_direction"] == "buy"
+    assert after["observation"]["h1_close_utc"] == end.strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert after["observation"]["filters"]["h1"] is True
+    assert after["trend"]["h1"]["state"] == MISSING
+    assert before["fimathe"] == after["fimathe"]

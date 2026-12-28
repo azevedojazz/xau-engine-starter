@@ -354,3 +354,16 @@ footer { padding: 20px 0 32px; line-height: 2 }
 @media (min-width: 1120px) {
   .answers { grid-template-columns: repeat(3, minmax(0, 1fr)) }
 }
+
+.observation:not([hidden]), .filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+.observation small, #filterSummary small { display: block }
+.observation, #frozenFacts, #filterSummary { overflow-wrap: anywhere; line-height: 1.55 }
+.reference { color: var(--accent); font-size: 13px }
+.reference.outside { color: var(--gold) }
+#filterSummary h3 { margin: 12px 0 4px }
+.reference:empty { display: none }
+.filter-grid article { border-top: 1px solid var(--line); padding: 8px 0 }

@@ -23,7 +23,7 @@ from xau.calc.fimathe import (
 )
 from xau.calc.fimathe.params import GeometryMode
 from xau.calc.fimathe.result import JsonObject
-from xau.calc.trend import trend_state
+from xau.calc.trend import double_ema_direction, trend_state
 from xau.calc.types import MISSING, Bar, Missing, Timeframe
 from xau.jsonutil import ApiError
 from xau.services.bars_repo import (
@@ -146,6 +146,8 @@ def load_market(
         bars = load_closed_bars(session, symbol, tf, asof, limit=max(300, 10 * period), source=source)
         values = atr(bars, period, method)
         trend[tf.value.lower()] = trend_state(bars, values)
+        if dossier and tf == Timeframe.H1:
+            trend["h1"]["double_ema_direction"] = double_ema_direction(bars)
         if tf == Timeframe.H1 and values and values[-1] is not None:
             atr_h1 = values[-1]
     max_age = timedelta(seconds=min(120, settings.quote_max_age_s))

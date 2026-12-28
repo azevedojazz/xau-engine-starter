@@ -35,6 +35,7 @@ from xau.services.channel import (
     snapshot_params,
 )
 from xau.services.fimathe_plans import channel_from_plan, get_plan, plan_is_active_at
+from xau.services.observation import observation
 from xau.services.price_source import CLOUD, PriceSource, m15_is_stale, resolve_price_source
 from xau.services.source_status import stale_sources_at
 from xau.settings import Settings
@@ -198,6 +199,7 @@ def _volatility(
     return {
         "atr_ratio_20": ratio,
         "volatility_regime": volatility_regime(ratio),
+        "body_source": "trigger" if trigger_bar else "last" if bar else MISSING,
         "trigger_body_to_atr": trigger_body_to_atr(body_bar, body_atr),
         "atr_method": settings.atr_method,
         "atr_period": settings.atr_period,
@@ -390,6 +392,7 @@ def build_dossier(
         },
         strict=settings.is_strict,
     )
+    payload["observation"] = observation(payload)
     payload["missing"] = sorted(missing_paths(payload))
     payload["dossier_id"] = _dossier_id(payload, asof, fimathe)
     if persist:

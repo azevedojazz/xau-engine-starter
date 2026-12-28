@@ -170,6 +170,7 @@ def test_weekly_report_and_markdown(client, factory, clock, settings):
         session.commit()
     params = {"week": "2026-W50", "horizon_h": 1}
     pending = client.get(PATH, headers=hdr("read"), params=params).json()
+    assert pending["enter_filters"]["by_source"] == {}
     assert pending["manual_vs_mechanical"]["n_executed"] == 0
     assert pending["excluded"]["pending"] == 6 and pending["enter_all"]["n"] == 0
     clock.advance(days=7)
@@ -178,6 +179,7 @@ def test_weekly_report_and_markdown(client, factory, clock, settings):
     assert response.status_code == 200, response.text
     data = response.json()
     assert "null" not in response.text
+    assert next(iter(data["enter_filters"]["by_source"].values()))["atr"]["n_unknown"] == 3
     paired = data["manual_vs_mechanical"]
     assert paired["n_executed"] == 2 and paired["n_paired"] == paired["n_missing_manual"] == 1
     assert paired["avg_manual_r"] == 0 and paired["avg_delta_r"] == -0.5

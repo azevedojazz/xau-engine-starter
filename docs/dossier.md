@@ -31,3 +31,33 @@ Os provedores `app.state.calendar_provider(session, asof)` e `app.state.news_pro
 - `management.alerts` agrega motivos simultâneos em ordem de severidade. O retorno à ZN é cautela e o clímax de volume é informativo. O campo legado `status` permanece disponível.
 - A preparação usa `persist=true` no mesmo canal e exige revisão se o ID mudar. O ID inclui o instante e o conteúdo, portanto pode mudar mesmo sem nova vela. O plano manual salvo começa na criação. O campo Desde serve à consulta.
 - A calibração inclui apenas decisões vigentes avaliáveis. O resultado manual de 0R conta como par. A média por oportunidade atribui 0R a pass e wait_retest, mantendo o cenário hipotético separado.
+
+## Leitura exploratória do rompimento
+
+`observation` usa os fatos do dossiê em `asof_utc`. O Diário lê o dossiê vinculado
+ao veredito. ATR relativo e RVOL20 usam a última M15 fechada e as razões já
+gravadas, incluindo a vela atual nas médias de 20. A referência é ATR entre
+0,80 e 1,40 inclusive e RVOL ≥ 0,80. Acima de 1,80 há apenas alerta de volume.
+Os regimes descritivos continuam independentes. ADX, D1/H4 e corpo/ATR dão
+contexto. `body_source` identifica gatilho ou última vela. Em registros antigos
+sem origem explícita, ela fica indisponível.
+
+H1 compara as EMAs sem arredondamento nas barras fechadas da mesma fonte
+(até o instante do dossiê, mínimo de 200 barras). Compra exige 20 > 50 > 200
+e venda exige 20 < 50 < 200. Empate ou ordem mista não alinham. Sem histórico,
+direção congelada ou lado conhecido, a concordância fica indisponível.
+A evidência original é de M30. Esta exploração em M15 não altera o gate ou a gestão.
+
+### Calibração semanal
+
+`enter_filters.by_source` separa ATR, RVOL, ambos e H1 duplo por fonte. Apenas
+entradas registradas com resultado mecânico avaliável após as exclusões,
+correções e horizonte do relatório participam. Não representa execuções reais
+nem o universo de sinais. Não inclui pass ou espera. Não se recompõem indicadores
+com barras posteriores. Dados inválidos ou ausentes são desconhecidos e ficam
+fora dos dois denominadores, inclusive se faltar apenas uma razão na combinação.
+
+Cada filtro compara a média R da própria base elegível com a média R das
+mantidas e com a soma R das mantidas dividida pelas elegíveis (excluídas
+valem 0 R). Denominador vazio produz `missing`. A comparação é inconclusiva
+com menos de `calib_min_sample` mantidas, mesmo quando há médias descritivas.

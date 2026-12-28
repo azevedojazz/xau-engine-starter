@@ -15,6 +15,7 @@ from xau.calc.types import MISSING, Missing, Timeframe
 from xau.models import DossierRow, VerdictRow
 from xau.services.bars_repo import load_closed_bars
 from xau.services.gate import load_gate_config
+from xau.services.observation import observation
 from xau.services.outcomes import Outcome, first_m15_open, label_outcome
 from xau.settings import Settings
 
@@ -94,6 +95,28 @@ def _paired(group: list[tuple[VerdictRow, Outcome]], minimum: int) -> dict[str, 
     }
 
 
+FILTERS = {"atr": "ATR", "rvol": "RVOL", "atr_rvol": "ATR + RVOL", "h1": "H1 duplo"}
+
+
+def _filters(samples: list[tuple[dict[str, Any], float]], minimum: int) -> dict[str, Any]:
+    comparisons = {}
+    for name in FILTERS:
+        base = [r for flags, r in samples if isinstance(flags.get(name), bool)]
+        kept = [r for flags, r in samples if flags.get(name) is True]
+        excluded = len(base) - len(kept)
+        comparisons[name] = {
+            "n_eligible": len(base),
+            "n_kept": len(kept),
+            "n_excluded": excluded,
+            "n_unknown": len(samples) - len(base),
+            "base_avg_r": _safe_mean(base),
+            "avg_r_per_entry": _safe_mean(kept),
+            "avg_r_per_opportunity": _safe_mean(kept + [0.0] * excluded),
+            "status": "ok" if len(kept) >= minimum else "inconclusive",
+        }
+    return comparisons
+
+
 def weekly_report(
     session: Session, settings: Settings, now: datetime, start: datetime, horizon_h: int
 ) -> dict[str, Any]:
@@ -156,6 +179,7 @@ def weekly_report(
     alignment: dict[str, list[Outcome]] = {
         k: [] for k in ("aligned_d1_h4", "d1_aligned_h4_against", "d1_against", "unknown")
     }
+    samples: dict[str, list[tuple[dict[str, Any], float]]] = {}
     pending = unavailable = outside = 0
     for row, payload in rows:
         cutoff = row.created_at + horizon
@@ -176,6 +200,8 @@ def weekly_report(
             passes.append(outcome)
             pass_states.setdefault(state, []).append(outcome)
             continue
+        flags = observation(payload, row.side)["filters"]
+        samples.setdefault(price_source(payload), []).append((flags, outcome.r_multiple))
         entries.append(outcome)
         evaluated.append((row, outcome))
         session_block = payload.get("session")
@@ -184,7 +210,8 @@ def weekly_report(
             liquidity[session_name].append(outcome)
         alignment[_alignment(payload, row.side or f.get("side_resolved"))].append(outcome)
         for key, groups in (("volume", volumes), ("volatility", volatilities)):
-            regime = payload.get(key, {}).get(f"{key}_regime")
+            block = payload.get(key)
+            regime = block.get(f"{key}_regime") if isinstance(block, dict) else None
             if regime in groups:
                 groups[regime].append(outcome)
         states.setdefault(state, []).append(outcome)
@@ -216,6 +243,10 @@ def weekly_report(
         warnings.append(f"{outside} entries outside probability buckets")
     opportunities = len(entries) + len(passes)
     report: dict[str, Any] = {
+        "enter_filters": {
+            "minimum": minimum,
+            "by_source": {src: _filters(group, minimum) for src, group in samples.items()},
+        },
         "manual_vs_mechanical": {
             **_paired(evaluated, minimum),
             "by_target_label": {
@@ -325,6 +356,28 @@ def weekly_markdown(report: dict[str, Any]) -> str:
             f"manual {item['avg_manual_r']}R · mecânico {item['avg_mechanical_r_paired']}R · "
             f"diferença {item['avg_delta_r']}R ({item['status']})"
         )
+    comparison = report.get("enter_filters", {})
+    if comparison and not comparison["by_source"]:
+        lines.extend(["", "Filtros experimentais · sem entradas registradas avaliáveis."])
+    for source, groups in comparison.get("by_source", {}).items():
+        lines.extend(
+            [
+                "",
+                f"## Entradas registradas · simulação mecânica · {source}",
+                f"Mínimo de {comparison['minimum']} mantidas. Excluídas valem 0 R por oportunidade. "
+                "Desconhecidas ficam fora da base elegível. Sem pass ou espera.",
+                "",
+                "| Filtro | Elegíveis | Mantidas | Excluídas | Desconhecidas | R base | "
+                "R/entrada | R/oportunidade | Amostra |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|---|",
+            ]
+        )
+        for key, item in groups.items():
+            lines.append(
+                f"| {FILTERS[key]} | {item['n_eligible']} | {item['n_kept']} | {item['n_excluded']} | "
+                f"{item['n_unknown']} | {item['base_avg_r']} | {item['avg_r_per_entry']} | "
+                f"{item['avg_r_per_opportunity']} | {item['status']} |"
+            )
     check = report["monotonic_check"]
     lines.extend(
         ["", f"Taxas crescentes por faixa — {check['higher_buckets_win_more']} ({check['note']})", ""]

@@ -405,9 +405,6 @@ assert.equal(get("logout").hidden, true);
 gateEnabled = true;
 await app.configureLogout();
 assert.equal(get("logout").hidden, false);
-await get("logout").onclick();
-assert.deepEqual(removed, ["xau.key", "xau.key"]);
-assert.equal(destination, "/ui");
 
 for (const [last_ok_utc, stale, tone, label] of [
   ["missing", true, "neutral", "XM Sem dados"],
@@ -668,7 +665,29 @@ Object.defineProperty(get("closed_at"), "value", {
   get() { return this.normalized; },
 });
 get("filter").value = "all";
+const observed = { asof_utc: "2026-12-10T18:00:00Z", atr: 1.3999, rvol: 2, body_source: "last",
+  h1_direction: "buy", h1_close_utc: to, body_atr: 0.6225, rvol_alert: true, filters: { atr: true, rvol: true, h1: true } };
+app.cards({ ...currentDossier, observation: observed });
+assert.match(get("doubleH1").textContent, /Alta.*a favor da compra/);
+assert.match(get("doubleH1").textContent, /fechamento .*\sBRT/);
+assert.match(get("breakoutFacts").children[2].textContent, /62,25%/);
+assert.match(get("volumeRef").textContent, /≥ 0,80/);
+assert.equal(get("atr").textContent, "ATR 1,3999×");
+assert.match(get("atrRef").textContent, /0,80× a 1,40/);
+assert.match(get("breakoutFacts").children[1].textContent, /alerta sem veto/);
+app.showDetail({ ...verdict, observation: { ...observed, h1_direction: "sell", filters: { h1: false } } });
+assert.match(get("frozenFacts").children[3].textContent, /Baixa.*contra a compra/);
+app.cards({ ...currentDossier, observation: { ...observed, rvol: 0.76, rvol_alert: false,
+  filters: { rvol: false, atr: "missing" } } });
+assert.match(get("volumeRef").textContent, /^Fora/);
+assert.match(get("atrRef").textContent, /^Sem dados/);
+app.cards(currentDossier);
+assert.equal(get("volumeRef").classList.contains("outside"), false);
+assert.equal(get("breakoutFacts").children.length, 0);
+assert.equal(get("doubleH1").textContent, "");
+assert.match(get("frozenFacts").children[3].textContent, /Baixa.*contra a compra/);
 app.showDetail(verdict);
+assert.equal(get("frozenFacts").children.length, 0);
 get("executed").value = "true";
 await get("result").onsubmit({ preventDefault() {} });
 assert.deepEqual(patches, [{ executed: true }]);
@@ -705,7 +724,9 @@ get("interval").value = "off";
 get("interval").onchange();
 currentDossier = priorDossier;
 fixedNow = undefined;
-app.weekly({ week: "2026-W50", horizon_h: 24, totals: { verdicts: 3, enter: 2, wait_retest: 0, pass: 1 },
+app.weekly({ enter_filters: { minimum: 4, by_source: { mt5_push: { atr: {
+  n_eligible: 2, n_kept: 1, n_excluded: 1, n_unknown: 3, status: "inconclusive", avg_r_per_entry: 0.0012 } } } },
+  week: "2026-W50", horizon_h: 24, totals: { verdicts: 3, enter: 2, wait_retest: 0, pass: 1 },
   warnings: ["multiple gate versions"], enter_all: { n: 2, n_t1: 1, n_t2: 2, status: "ok", status_t1: "inconclusive", status_t2: "ok" }, excluded: { pending: 2, unavailable: 1 },
   manual_vs_mechanical: { by_target_label: {} }, opportunity_summary: {}, passes: { n: 1, n_t1: 1, n_t2: 0, status: "ok", status_t1: "ok", status_t2: "inconclusive" },
   enter_by_probability: [], enter_by_target_label: {}, enter_by_volume_regime: {}, enter_by_volatility_regime: {} });
@@ -715,9 +736,15 @@ assert.match(get("buckets").firstChild.children[2].firstChild, /n_t1=1/);
 assert.match(get("buckets").firstChild.children[5].firstChild, /T1 inconcl/);
 assert.match(get("buckets").children[1].children[5].firstChild, /T2 inconcl/);
 assert.match(get("buckets").children[1].children[5].title, /n=1 · n_t1=1 · n_t2=0/);
+const filterCard = get("filterSummary").children.at(-1).firstChild;
+assert.match(filterCard.firstChild.textContent, /ATR · Inconclusiva/);
+assert.match(filterCard.children[1].textContent, /2 elegíveis.*3 desconhecidas/);
+assert.match(filterCard.children[2].textContent, /R\/entrada 0,0012/);
 assert.match(get("week").textContent, /pendentes 2 · indisponíveis 1/);
 assert.match(get("pairSummary").firstChild.textContent, /Simulação mecânica/);
 assert.match(get("pairSummary").children[1].textContent, /Executadas/);
+app.weekly();
+assert.equal(get("filterSummary").children.length, 0);
 {
   const trade = structuredClone(snapshot);
   currentDossier = trade;
@@ -2721,3 +2748,13 @@ for (const failed of [false, true]) {
   assert.match(get("orphanOpen").firstChild.textContent, /partial_stop.*Stop ultrapassado/);
 }
 if (process.argv.includes("--indicators")) console.log(JSON.stringify({ list, points }));
+
+const removedBefore = removed.length;
+app.cards({ ...snapshot, observation: { filters: {}, h1_direction: "mixed" } });
+assert.match(get("doubleH1").textContent, /Sem alinhamento/);
+await get("logout").onclick();
+assert.equal(get("doubleH1").textContent, "");
+assert.equal(get("breakout").hidden, true);
+assert.equal(get("volumeRef").textContent, "");
+assert.deepEqual(removed.slice(removedBefore), ["xau.key", "xau.key"]);
+assert.equal(destination, "/ui");

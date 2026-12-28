@@ -23,10 +23,9 @@ from xau.services.verdicts import (
     VerdictIn,
     VerdictPatch,
     create_verdict,
+    dossiers_by_id,
     list_verdicts,
     patch_verdict,
-    plan_ids_by_dossier,
-    price_sources_by_dossier,
     superseded_by,
     verdict_out,
 )
@@ -85,8 +84,7 @@ def get_verdicts(
     rows = list_verdicts(session, start, end, action, limit, order, open_only=open_only)
     sup = superseded_by(session, [r.verdict_id for r in rows])
     ids = [r.dossier_id for r in rows]
-    plans = plan_ids_by_dossier(session, ids)
-    sources = price_sources_by_dossier(session, ids)
+    dossiers = dossiers_by_id(session, ids)
     payload = {
         "from_utc": start if start is not None else MISSING,
         "to_utc": end,
@@ -95,8 +93,7 @@ def get_verdicts(
             verdict_out(
                 r,
                 sup.get(r.verdict_id, []),
-                plan_id=plans.get(r.dossier_id, MISSING),
-                price_source=sources.get(r.dossier_id, MISSING),
+                dossier=dossiers.get(r.dossier_id, {}),
             )
             for r in rows
         ],
@@ -114,13 +111,11 @@ def get_verdict(
     row = session.get(VerdictRow, verdict_id)
     if row is None:
         raise ApiError(404, "verdict_not_found", f"verdict {verdict_id!r} not found")
-    plans = plan_ids_by_dossier(session, [row.dossier_id])
-    sources = price_sources_by_dossier(session, [row.dossier_id])
+    dossiers = dossiers_by_id(session, [row.dossier_id])
     payload = verdict_out(
         row,
         superseded_by(session, [verdict_id]).get(verdict_id, []),
-        plan_id=plans.get(row.dossier_id, MISSING),
-        price_source=sources.get(row.dossier_id, MISSING),
+        dossier=dossiers.get(row.dossier_id, {}),
     )
     payload["missing"] = sorted(missing_paths(payload))
     return json_response(request, payload)
@@ -154,12 +149,10 @@ def patch_verdict_result(
     except VerdictError as exc:
         raise _raise(exc) from exc
     sup = superseded_by(session, [row.verdict_id])
-    plans = plan_ids_by_dossier(session, [row.dossier_id])
-    sources = price_sources_by_dossier(session, [row.dossier_id])
+    dossiers = dossiers_by_id(session, [row.dossier_id])
     payload = verdict_out(
         row,
         sup.get(row.verdict_id, []),
-        plan_id=plans.get(row.dossier_id, MISSING),
-        price_source=sources.get(row.dossier_id, MISSING),
+        dossier=dossiers.get(row.dossier_id, {}),
     )
     return json_response(request, payload)

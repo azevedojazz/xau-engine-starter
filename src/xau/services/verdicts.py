@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -20,6 +20,7 @@ from xau.calc.types import MISSING
 from xau.db import VERDICT_WRITE_ADVISORY_LOCK_KEY, acquire_write_lock
 from xau.models import VERDICT_MUTABLE_COLUMNS, DossierRow, VerdictRow
 from xau.services.gate import Answers, CoherenceError, GateConfig, GateIn, check_coherence
+from xau.services.observation import observation
 from xau.services.outcomes import resolve_enter_levels
 from xau.timeutil import ensure_utc
 
@@ -314,17 +315,7 @@ def _price_source(payload: dict[str, Any]) -> str:
     return source if isinstance(source, str) and source.strip() else MISSING
 
 
-def plan_ids_by_dossier(session: Session, dossier_ids: Sequence[str]) -> dict[str, Any]:
-    return _dossier_fields(session, dossier_ids, _plan_id)
-
-
-def price_sources_by_dossier(session: Session, dossier_ids: Sequence[str]) -> dict[str, Any]:
-    return _dossier_fields(session, dossier_ids, _price_source)
-
-
-def _dossier_fields(
-    session: Session, dossier_ids: Sequence[str], extract: Callable[[dict[str, Any]], str]
-) -> dict[str, Any]:
+def dossiers_by_id(session: Session, dossier_ids: Sequence[str]) -> dict[str, Any]:
     if not dossier_ids:
         return {}
     rows = session.execute(
@@ -332,7 +323,7 @@ def _dossier_fields(
             DossierRow.dossier_id.in_(list(dict.fromkeys(dossier_ids)))
         )
     )
-    return {dossier_id: extract(payload) for dossier_id, payload in rows}
+    return {dossier_id: payload for dossier_id, payload in rows}
 
 
 def _m(v: Any) -> Any:
@@ -340,15 +331,16 @@ def _m(v: Any) -> Any:
 
 
 def verdict_out(
-    row: VerdictRow, superseded: Sequence[str] = (), plan_id: Any = MISSING, price_source: Any = MISSING
+    row: VerdictRow, superseded: Sequence[str] = (), *, dossier: dict[str, Any]
 ) -> dict[str, Any]:
     return {
         "verdict_id": row.verdict_id,
         "created_at": row.created_at,
         "created_by": _m(row.created_by),
         "dossier_id": row.dossier_id,
-        "plan_id": _m(plan_id),
-        "price_source": _m(price_source),
+        "plan_id": _plan_id(dossier),
+        "observation": observation(dossier, row.side),
+        "price_source": _price_source(dossier),
         "dossier_sha256": _m(row.dossier_sha256),
         "side": _m(row.side),
         "action": row.action,

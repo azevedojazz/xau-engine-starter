@@ -1433,20 +1433,71 @@ function newsReasonLabel(reason) {
   return match[2] + " · evento de impacto " + impact + " " + timing[match[3]];
 }
 
+// Preserve the four frozen decimals around experimental cutoffs.
+const observationFormat = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const observationNumber = value => Number.isFinite(value) ? observationFormat.format(value) : "—";
+const ratioText = value => Number.isFinite(value) ? observationNumber(value) + "×" : "—";
+
+const biasLabel = dir => dir === "buy" ? "Alta" : dir === "sell" ? "Baixa" : "—";
+
+function h1Reading(o) {
+  const dir = o?.h1_direction;
+  const time = known(o?.h1_close_utc) ? " · fechamento " + brt(o.h1_close_utc) + "\u00a0BRT" : "";
+  if (dir === "mixed") return "Sem alinhamento · misto ou empate" + time;
+  if (!["buy", "sell"].includes(dir)) return "Indisponível" + time;
+  const agree = o.filters?.h1;
+  const side = (dir === "buy") === agree ? "compra" : "venda";
+  const alignment = typeof agree === "boolean" ? (agree ? " · a favor da " : " · contra a ") + side : "";
+  return biasLabel(dir) + alignment + time;
+}
+
+function breakoutFacts(id, o) {
+  const box = $(id);
+  box.replaceChildren();
+  if (!o?.filters) return;
+  const frozen = id === "frozenFacts";
+  const source = o.body_source === "trigger" ? "gatilho" : o.body_source === "last" ? "última vela" : "origem indisponível";
+  const label = flag => flag === true ? "na referência" : flag === false ? "fora" : "indisponível";
+  const alert = o.rvol_alert === true ? " · acima de 1,80× (alerta sem veto)" : "";
+  box.append(
+    node("small", (frozen ? "Dossiê congelado · " : "Dossiê · ") + brt(o.asof_utc) + " BRT", "muted"),
+    node("div", "ATR " + ratioText(o.atr) + " " + label(o.filters.atr) +
+      " · RVOL " + ratioText(o.rvol) + " " + label(o.filters.rvol) + alert),
+    node("div", "ADX " + price(o.adx) + " · Corpo/ATR " + rate(o.body_atr) + " (" + source + ")"),
+    node("div", "D1 " + biasLabel(o.d1) + " · H4 " + biasLabel(o.h4) + (frozen ? " · H1 " + h1Reading(o) : "")),
+  );
+}
+
+function experimentalReference(id, range, flags, key) {
+  const flag = flags?.[key];
+  const el = $(id);
+  const status = flag === true ? "Dentro" : flag === false ? "Fora" : "Sem dados";
+  el.textContent = flags ? status + " · referência experimental " + range : "";
+  el.classList.toggle("outside", flag === false);
+}
+
 function cards(data) {
+  const o = data?.observation;
+  breakoutFacts("breakoutFacts", o);
+  $("breakout").hidden = !o?.filters;
+  $("doubleH1").textContent = o?.filters ? h1Reading(o) : "";
+  experimentalReference("volumeRef", "≥ 0,80×", o?.filters, "rvol");
+  experimentalReference("atrRef", "0,80× a 1,40×", o?.filters, "atr");
   const v = data?.volume;
   const a = data?.flow.adx;
   const vol = data?.volatility;
   const f = data?.fimathe;
   const triggerClose = triggerCloseIso(f);
-  $("bodySource").textContent = f?.trigger?.occurred === true && triggerClose
-    ? "Vela do gatilho M15 · " + brt(triggerClose) : "Última vela M15";
+  const triggerBody = o ? o.body_source === "trigger" : f?.trigger?.occurred === true && triggerClose;
+  $("bodySource").textContent = !data ? "" : triggerBody
+    ? "Vela do gatilho M15" + (triggerClose ? " · " + brt(triggerClose) : "")
+    : o && o.body_source !== "last" ? "Origem indisponível" : "Última vela M15";
   $("session").textContent = sessions[data?.session.liquidity_session] ?? "Sessão —";
-  $("rvol").textContent = multiple(v?.rvol_20);
+  $("rvol").textContent = o ? ratioText(o.rvol) : multiple(v?.rvol_20);
   $("volumeRegime").textContent = volumes[v?.volume_regime] ?? "";
   meters(v?.rvol_20, vol?.atr_ratio_20, a, vol?.trigger_body_to_atr);
   sparkline([]);
-  $("atr").textContent = "ATR " + multiple(vol?.atr_ratio_20);
+  $("atr").textContent = "ATR " + (o ? ratioText(o.atr) : multiple(vol?.atr_ratio_20));
   $("volatility").textContent = volatility[vol?.volatility_regime] ?? "";
   const adx = a?.adx_14;
   $("adx").textContent = "ADX " + price(adx);
@@ -1991,7 +2042,33 @@ function weekRange(week) {
   return day(0) + "–" + day(6) + " UTC";
 }
 
+function renderFilters(comparison) {
+  const box = $("filterSummary");
+  box.replaceChildren();
+  if (!comparison) return;
+  box.append(node("h3", "Filtros experimentais · entradas registradas"),
+    node("small", "Simulação mecânica por fonte · sem pass ou espera. Base elegível de cada filtro. " +
+      "Excluídas valem 0 R por oportunidade. Desconhecidas ficam fora. Mínimo de " + comparison.minimum + " mantidas."));
+  const labels = { atr: "ATR", rvol: "RVOL", atr_rvol: "ATR + RVOL", h1: "H1 duplo" };
+  const sources = Object.entries(comparison.by_source ?? {});
+  if (!sources.length) box.append(node("small", "Sem entradas avaliáveis."));
+  for (const [source, groups] of sources) {
+    const grid = node("div", "", "filter-grid");
+    box.append(node("h3", source), grid);
+    for (const [key, g] of Object.entries(groups)) {
+      const item = node("article", "");
+      item.append(node("b", labels[key] + (g.status === "ok" ? "" : " · Inconclusiva")),
+        node("small", g.n_eligible + " elegíveis · " + g.n_kept + " mantidas · " +
+          g.n_excluded + " excluídas · " + g.n_unknown + " desconhecidas"),
+        node("small", "R médio da base " + observationNumber(g.base_avg_r) + " · R/entrada " +
+          observationNumber(g.avg_r_per_entry) + " · R/oportunidade " + observationNumber(g.avg_r_per_opportunity)));
+      grid.append(item);
+    }
+  }
+}
+
 function weekly(data) {
+  renderFilters(data?.enter_filters);
   $("download").disabled = !data;
   $("period").textContent = data ? " · " + data.week : "";
   $("reportError").textContent = "";
@@ -2194,6 +2271,7 @@ function resetCorrection() {
 
 function showDetail(v) {
   selected = v;
+  breakoutFacts("frozenFacts", v.observation);
   $("detail").hidden = false;
   $("selected").textContent = v.verdict_id + " · " + v.action + " · " + show(v.side);
   $("summary").textContent = `Entrada ${price(v.entry)} · Stop ${price(v.stop)} · Alvo ${price(v.target)} · ` +
@@ -2222,6 +2300,7 @@ function closeDetail() {
   resetCorrection();
   delete $("result").dataset.stale;
   selected = undefined;
+  breakoutFacts("frozenFacts");
   updateResultPreview();
 }
 
@@ -2288,6 +2367,7 @@ function syncSelectedDetail() {
   if (stale === wasStale && JSON.stringify(canon) === JSON.stringify(selected)) return;
   const prevFill = selected.fill_price;
   selected = canon;
+  breakoutFacts("frozenFacts", canon.observation);
   $("summary").textContent = `Entrada ${price(canon.entry)} · Stop ${price(canon.stop)} · Alvo ${price(canon.target)} · ` +
     (canon.gate.passed ? "Gate aprovado" : "Falhas · " + canon.gate.failed_conditions.join(", "));
   $("json").textContent = JSON.stringify(canon, null, 2);
@@ -3040,6 +3120,7 @@ $("logout").onclick = async () => {
     if (!response.ok) throw new Error();
     sessionStorage.removeItem(storageKey);
     localStorage.removeItem(storageKey);
+    clearSession();
     location.replace("/ui");
   } catch {
     $("error").textContent = "Não foi possível sair. Tente novamente.";

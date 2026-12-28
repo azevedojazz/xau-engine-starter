@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from math import isfinite
 from typing import Literal
 
 from xau.calc.types import MISSING, Bar, Missing
@@ -161,6 +162,17 @@ def _slope_over_atr(
     if cur is None or past is None or atr_now is None or atr_now == 0.0:
         return MISSING
     return (cur - past) / atr_now
+
+
+def double_ema_direction(bars: Sequence[Bar]) -> str:
+    """Strict H1 ordering, independent of pivots and rounded display values."""
+    closes = [b.c for b in bars]
+    if len(closes) < 200 or not all(isfinite(c) and c > 0 for c in closes):
+        return MISSING
+    fast, mid, slow = (ema(closes, period)[-1] for period in (20, 50, 200))
+    if fast is None or mid is None or slow is None or not all(map(isfinite, (fast, mid, slow))):
+        return MISSING
+    return "buy" if fast > mid > slow else "sell" if fast < mid < slow else "mixed"
 
 
 def htf_macro_state(bars: Sequence[Bar]) -> dict[str, object]:
