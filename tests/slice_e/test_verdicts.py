@@ -79,6 +79,28 @@ def err(r) -> tuple[int, str, str]:
     return r.status_code, e["code"], e["message"]
 
 
+def test_post_correction_with_fill(client, sha) -> None:
+    old = post(client, body(executed=True, fill_price=4080)).json()["verdict_id"]
+    headers = hdr("verdicts")
+    assert client.patch(f"/v1/verdicts/{old}", headers=headers, json={"close_price": 4085}).is_success
+    for executed, fill in [(False, 4080), (True, 0), (True, -1)]:
+        bad = post(client, body(supersedes=old, executed=executed, fill_price=fill))
+        assert err(bad)[:2] == (422, "validation_error")
+    saved = post(client, body(supersedes=old, executed=True, fill_price=4080))
+    assert saved.status_code == 201, saved.text
+    detail = client.get("/v1/verdicts/" + saved.json()["verdict_id"], headers=headers).json()
+    assert detail["executed"] and detail["fill_price"] == 4080 and detail["close_price"] == "missing"
+
+
+def test_zero_target_falls_back_to_dossier() -> None:
+    from xau.services.outcomes import resolve_enter_levels
+
+    levels = resolve_enter_levels(
+        dossier_payload(), "buy", entry=None, stop=None, target=0, target_label="T1"
+    )
+    assert levels[2:] == (4086, "T1")
+
+
 def test_post_happy_path(client, factory, sha, clock) -> None:
     r = post(client, GOOD)
     assert r.status_code == 201, r.text
@@ -267,6 +289,56 @@ def test_closed_outside_alias(client, factory, sha) -> None:
     assert "closed_beyond_zn" in row["answers"] and "closed_outside" not in row["answers"]
 
 
+@pytest.mark.parametrize("marking,expected", [({"plan_id": "plan_42"}, "plan_42"), ({}, "missing")])
+def test_plan_id_from_saved_dossier(client, factory, marking, expected):
+    _with_dossier(factory, DOS, marking=marking)
+    vid = post(client, GOOD).json()["verdict_id"]
+    url = f"/v1/verdicts/{vid}"
+    headers = hdr("verdicts")
+    listing = client.get("/v1/verdicts", headers=headers)
+    detail = client.get(url, headers=headers)
+    patched = client.patch(url, headers=headers, json={"executed": True})
+    for response in (listing, detail, patched):
+        assert response.status_code == 200 and "null" not in response.text
+    assert (
+        listing.json()["verdicts"][0]["plan_id"]
+        == detail.json()["plan_id"]
+        == patched.json()["plan_id"]
+        == expected
+    )
+
+
+def test_open_only_before_limit_and_without_default_window(client, clock, sha):
+    headers = hdr("verdicts")
+    opened = post(client, body(executed=True)).json()["verdict_id"]
+    clock.advance(days=8)
+    passed = body(executed=True, answers__action__answer="pass", gate=failed_gate("action_enter_p"))
+    for _ in range(21):
+        assert post(client, passed).status_code == 201
+    assert post(client, GOOD).status_code == 201
+    for patch in ({"closed_at": "2026-12-18T20:41:07Z"}, {"close_price": 4080}, {"manual_result_r": 0}):
+        vid = post(client, body(executed=True)).json()["verdict_id"]
+        assert client.patch(f"/v1/verdicts/{vid}", headers=headers, json=patch).status_code == 200
+    old = post(client, body(executed=True)).json()["verdict_id"]
+    assert post(client, body(supersedes=old)).status_code == 201
+
+    def listing(**params):
+        response = client.get("/v1/verdicts", headers=headers, params={"open_only": True, **params})
+        assert response.status_code == 200 and "null" not in response.text
+        return response.json()
+
+    data = listing(order="desc", limit=20)
+    assert data["from_utc"] == "missing"
+    assert [v["verdict_id"] for v in data["verdicts"]] == [opened]
+    assert listing(open_only=False)["from_utc"] == "2026-12-11T20:41:07Z"
+    for action in ("pass", "wait_retest"):
+        assert listing(action=action)["verdicts"] == []
+    assert listing(to="2026-12-09T00:00:00Z")["count"] == 0
+    assert listing(**{"from": "2026-12-11T00:00:00Z"})["count"] == 0
+    params = {"open_only": True, "from": "2026-12-12T00:00:00Z", "to": "2026-12-11T00:00:00Z"}
+    assert client.get("/v1/verdicts", params=params, headers=headers).status_code == 422
+
+
 def test_list_filters_and_supersedes(client, clock, sha) -> None:
     first = post(client, GOOD).json()["verdict_id"]
     clock.advance(minutes=5)
@@ -305,6 +377,43 @@ def test_list_filters_and_supersedes(client, clock, sha) -> None:
     )
     assert r.status_code == 422
     assert client.get("/v1/verdicts?action=buy", headers=hdr("verdicts")).status_code == 422
+
+
+@pytest.mark.parametrize("stop", [4079.8, 4080])
+def test_enter_requires_positive_risk(client, sha, stop):
+    assert err(post(client, body(stop=stop)))[:2] == (422, "invalid_risk")
+
+
+def test_sell_risk_and_pass_exemption(client, factory):
+    _with_dossier(factory, "sell", state="sell_triggered", side_resolved="sell", side_requested="sell")
+    sell = body(dossier_id="sell", side="sell", entry=4053, stop=4052, target=4046)
+    assert err(post(client, sell))[:2] == (422, "invalid_risk")
+    sell["stop"] = 4070.3
+    assert post(client, sell).status_code == 201
+    sell.update(stop=4052, gate=failed_gate("action_enter_p"))
+    sell["answers"]["action"]["answer"] = "pass"
+    assert post(client, sell).status_code == 201
+
+
+def test_patch_requires_execution_and_current_verdict(client, sha):
+    vid = post(client, GOOD).json()["verdict_id"]
+    url = f"/v1/verdicts/{vid}"
+    headers = hdr("verdicts")
+    for patch in (
+        {"fill_price": 4079},
+        {"close_price": 4080},
+        {"closed_at": "2026-12-10T21:00:00Z"},
+        {"manual_result_r": 0},
+    ):
+        assert err(client.patch(url, headers=headers, json=patch))[:2] == (422, "validation_error")
+    assert client.patch(url, headers=headers, json={"executed": True, "fill_price": 4079}).is_success
+    assert client.patch(url, headers=headers, json={"executed": False}).status_code == 422
+    assert client.get(url, headers=headers).json()["executed"] is True
+    assert post(client, body(supersedes=vid)).status_code == 201
+    assert err(client.patch(url, headers=headers, json={"close_price": 4080}))[:2] == (
+        409,
+        "verdict_superseded",
+    )
 
 
 def test_patch_only_real_result_fields(client, factory, sha) -> None:
@@ -388,3 +497,78 @@ def test_only_one_concurrent_correction(client, sha):
     assert ok.status_code == 201
     assert err(conflict)[:2] == (409, "verdict_already_superseded")
     assert post(client, body(supersedes=ok.json()["verdict_id"])).status_code == 201
+
+
+@pytest.mark.parametrize("field", ["entry", "stop", "target"])
+@pytest.mark.parametrize("value", [0, -1])
+def test_nonpositive_enter_levels(client, sha, field, value):
+    code = "invalid_target" if field == "target" else "invalid_risk"
+    assert err(post(client, body(**{field: value})))[:2] == (422, code)
+
+
+def test_effective_enter_levels(client, factory):
+    for name, fields, expected in [
+        ("edge", {}, (4078, 4086, "T1")),
+        ("close", {"trigger__bar": {"c": 4080}}, (4080, 4086, "T1")),
+        (
+            "ref",
+            {"reference_entry": {"price": 4081}, "trigger__bar": {"c": 4080}, "preferred_target": "T2"},
+            (4081, 4094, "T2"),
+        ),
+    ]:
+        _with_dossier(factory, name, **fields)
+        response = post(
+            client, body(dossier_id=name, entry=..., stop="missing", target=..., target_label=...)
+        )
+        assert response.status_code == 201
+        with factory() as session:
+            row = session.get(VerdictRow, response.json()["verdict_id"])
+            assert row.stop == 4061.7
+            assert (row.entry, row.target, row.target_label) == expected
+    _with_dossier(factory, "no_entry", zn__zn_outer_edge="missing")
+    _with_dossier(factory, "no_stop", stop_suggestion="missing")
+    _with_dossier(factory, "no_target", targets=[])
+    assert err(post(client, body(dossier_id="no_entry", entry=...)))[:2] == (422, "invalid_risk")
+    missing = body(dossier_id="no_stop", stop=..., gate=failed_gate("stop_suggestion_present"))
+    assert err(post(client, missing))[:2] == (422, "invalid_risk")
+    assert err(post(client, body(dossier_id="no_target", target=...)))[:2] == (422, "invalid_target")
+    for target in (4079.8, 4079):
+        assert err(post(client, body(dossier_id="edge", target=target)))[:2] == (422, "invalid_target")
+    for action in ("pass", "wait_retest"):
+        exempt = body(
+            dossier_id="edge",
+            entry=0,
+            stop=0,
+            target=-1,
+            answers__action__answer=action,
+            gate=failed_gate("action_enter_p"),
+        )
+        assert post(client, exempt).status_code == 201
+
+
+def test_patch_positive_prices(client, sha):
+    vid = post(client, body(executed=True)).json()["verdict_id"]
+    for name in ("fill_price", "close_price"):
+        for value in (None, 0, -1):
+            response = client.patch(f"/v1/verdicts/{vid}", headers=hdr("verdicts"), json={name: value})
+            assert err(response)[:2] == (422, "validation_error")
+
+
+@pytest.mark.parametrize("value", [True, False])
+@pytest.mark.parametrize(
+    "field", ["fill_price", "entry", "stop", "target", "zn_outer_edge", "cr__high", "cr__low"]
+)
+def test_post_rejects_boolean_prices(client, sha, field, value):
+    changes = {field: value}
+    if field == "fill_price":
+        changes["executed"] = True
+    response = post(client, body(**changes))
+    assert err(response)[:2] == (422, "validation_error")
+
+
+@pytest.mark.parametrize("value", [True, False])
+@pytest.mark.parametrize("field", ["fill_price", "close_price", "manual_result_r"])
+def test_patch_rejects_boolean_prices(client, sha, field, value):
+    vid = post(client, body(executed=True)).json()["verdict_id"]
+    response = client.patch(f"/v1/verdicts/{vid}", headers=hdr("verdicts"), json={field: value})
+    assert err(response)[:2] == (422, "validation_error")

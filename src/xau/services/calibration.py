@@ -22,14 +22,18 @@ BUCKETS = (("0.70-0.79", 0.70), ("0.80-0.89", 0.80), ("0.90+", 0.90))
 
 def _stats(group: list[Outcome], minimum: int) -> dict[str, Any]:
     n = len(group)
-    green = sum(o.green for o in group)
+    t1 = [o.green for o in group if o.green != MISSING]
     t2 = [o.green_t2 for o in group if o.green_t2 != MISSING]
     mfe = [o.mfe_atr for o in group if o.mfe_atr != MISSING]
     mae = [o.mae_atr for o in group if o.mae_atr != MISSING]
     return {
         "n": n,
-        "green": green,
-        "green_rate": round(green / n, 10) if n else MISSING,
+        "n_t1": len(t1),
+        "n_t2": len(t2),
+        "status_t1": "inconclusive" if len(t1) < minimum else "ok",
+        "status_t2": "inconclusive" if len(t2) < minimum else "ok",
+        "green": sum(t1) if t1 else (0 if n == 0 else MISSING),
+        "green_rate": round(sum(t1) / len(t1), 10) if t1 else MISSING,
         "green_t2": sum(t2) if t2 else MISSING,
         "green_t2_rate": round(sum(t2) / len(t2), 10) if t2 else MISSING,
         "hit_stop_first": sum(o.hit_stop_first for o in group),
@@ -187,7 +191,7 @@ def weekly_report(
     by_label = {k: _stats(v, minimum) for k, v in labels.items()}
     total = _stats(entries, minimum)
     hypothetical = _stats(passes, minimum)
-    if any(group["n"] < minimum for group in by_probability):
+    if any(sum(o.green != MISSING for o in group) < minimum for group in buckets.values()):
         monotonic = {"higher_buckets_win_more": "inconclusive", "note": f"n<{minimum} per bucket"}
         warnings.append("sample too small for any conclusion")
     else:
@@ -261,7 +265,16 @@ def weekly_markdown(report: dict[str, Any]) -> str:
         "|---|---:|---:|---:|---:|---:|---|",
     ]
 
+    denominators = []
+
     def add(name: str, group: dict[str, Any]) -> None:
+        if any(
+            group[f"{key}_{target}"] != group[key] for key in ("n", "status") for target in ("t1", "t2")
+        ):
+            denominators.append(
+                f"- {name} · n_t1={group['n_t1']} ({group['status_t1']})"
+                f" · n_t2={group['n_t2']} ({group['status_t2']})"
+            )
         lines.append(
             f"| {name} | {group['n']} | {group['green']} | {group['green_rate']} | "
             f"{group['green_t2_rate']} | {group['avg_r']} | {group['status']} |"
@@ -282,6 +295,11 @@ def weekly_markdown(report: dict[str, Any]) -> str:
     for key in ("enter_by_liquidity_session", "enter_by_htf_alignment"):
         for name, group in report[key].items():
             add(name, group)
+    excluded = report["excluded"]
+    lines.extend(
+        ["", f"Excluídos · pendentes {excluded['pending']} · indisponíveis {excluded['unavailable']}"]
+    )
+    lines.extend(denominators)
     opp = report["opportunity_summary"]
     lines.extend(
         [

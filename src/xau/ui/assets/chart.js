@@ -1,4 +1,5 @@
 const $ = id => document.getElementById(id);
+const samePrice = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.round(a * 100) === Math.round(b * 100);
 const PALETTES = {
   light: {
     panel: "#ffffff", muted: "#546379", line: "#dce2e9",
@@ -164,11 +165,9 @@ function drawVolume() {
     return { time, value, color: value < 0.75 ? weak : value > 1.30 ? strong : normal };
   }));
   const isCloudFallback = priceSource === "twelvedata" || priceSource === "oanda_practice";
-  $("volumeLabel").textContent = hasVolume
-    ? "RVOL · 20"
-    : isCloudFallback
-      ? "RVOL · 20 · indisponível no fallback"
-      : "RVOL · 20 · histórico insuficiente";
+  $("adxLabel").textContent = "Força · ADX (" + timeframe + ")";
+  $("volumeLabel").textContent = "RVOL · 20 (" + timeframe + ")" +
+    (hasVolume ? "" : isCloudFallback ? " · indisponível no fallback" : " · histórico insuficiente");
   average.applyOptions({ color: color("muted") });
 }
 
@@ -292,31 +291,38 @@ function drawLevels() {
   }
 }
 
-let entryLine;
-let entryPrice;
-function drawEntry() {
-  if (entryLine) {
-    candles.removePriceLine(entryLine);
-    entryLine = undefined;
-  }
-  if (Number.isFinite(entryPrice)) {
-    entryLine = candles.createPriceLine({
-      price: entryPrice, color: color("accent"), lineWidth: 1, lineStyle: LineStyle.Solid,
-      axisLabelVisible: true, title: "Entrada registrada",
-    });
-  }
+let registeredLines = [];
+let registeredLevels = [];
+
+function drawRegistered() {
+  for (const line of registeredLines) candles.removePriceLine(line);
+  registeredLines = registeredLevels.map(({ price, title, tone, lineStyle }) => candles.createPriceLine({
+    price, title, color: color(tone), lineStyle, lineWidth: 1, axisLabelVisible: true,
+  }));
 }
 
-export function setLevels(f, vwap, registeredEntry) {
-  entryPrice = f && Number.isFinite(registeredEntry) ? registeredEntry : undefined;
+export function setLevels(f, vwap, registered) {
+  const { entry, stop, target, targetLabel } = typeof registered === "number" ? { entry: registered } : registered ?? {};
+  registeredLevels = [];
+  if (f && Number.isFinite(entry)) registeredLevels.push({
+    price: entry, title: "Entrada registrada", tone: "accent", lineStyle: LineStyle.Solid,
+  });
+  if (f && Number.isFinite(stop) && !samePrice(stop, f.stop_suggestion?.price)) registeredLevels.push({
+    price: stop, title: "Stop registrado", tone: "negative", lineStyle: LineStyle.Dashed,
+  });
+  if (f && Number.isFinite(target) && !f.targets.some(t =>
+    t.label === targetLabel && samePrice(t.price, target))) registeredLevels.push({
+    price: target, title: "Alvo reg. " + (targetLabel || "Alvo"), tone: "positive", lineStyle: LineStyle.Dashed,
+  });
   for (const overlay of overlays) {
     const prices = f ? overlay.read(f, vwap) : [];
     overlay.prices = prices;
     overlay.input.disabled = !prices.length || !prices.every(Number.isFinite);
-    overlay.input.parentNode.title = overlay.input.disabled ? "Sem nível no dossiê" : prices.map(price).join(" – ");
+    overlay.input.parentNode.title = overlay.name === "VWAP" ? "VWAP M15 · dia UTC"
+      : overlay.input.disabled ? "Sem nível no dossiê" : prices.map(price).join(" – ");
   }
   drawLevels();
-  drawEntry();
+  drawRegistered();
 }
 
 export function theme(dark) {
@@ -333,5 +339,5 @@ export function theme(dark) {
     downColor: color("down"), wickDownColor: color("down"),
   });
   drawLevels();
-  drawEntry();
+  drawRegistered();
 }

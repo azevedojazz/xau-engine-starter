@@ -73,6 +73,19 @@ main > .panel, .cards, details { margin-bottom: 12px }
 #statusBanner { color: var(--gold); font-weight: 600 }
 .toolbar .badge, #riskLabel { background: color-mix(in srgb, currentColor 9%, var(--panel)) }
 .refresh { width: 100%; justify-content: space-between; font-size: 13px }
+.orphan-open {
+  margin-top: 10px; padding: 6px 10px; border-radius: 8px; color: var(--gold);
+  border: 1px solid color-mix(in srgb, var(--gold) 40%, transparent);
+}
+.position-links { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; width: 100% }
+#correctForm { margin-block: 12px; grid-template-columns: minmax(0, 1fr) }
+#correctForm #correctFillWrap { display: block; overflow-wrap: anywhere; cursor: pointer }
+#correctForm #correctKeepFill { width: auto; min-height: 0; vertical-align: middle; accent-color: var(--accent) }
+#correctForm select, #correctForm input { min-width: 0 }
+#riskReason, #correctOpen { overflow-wrap: anywhere; white-space: normal; max-width: 100% }
+.orphan-open .link-chip { width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere }
+.signal [role="status"] { min-width: 0; flex: 1 1 60%; overflow-wrap: anywhere }
+#openActiveTrade { margin-top: 4px; display: block }
 .signal { margin-top: 12px; justify-content: space-between }
 #signal, .price strong { font-size: clamp(24px, 2.2vw, 28px) }
 #signal, .price strong, .cards strong { font-weight: 600; line-height: 1.1; letter-spacing: -.015em }

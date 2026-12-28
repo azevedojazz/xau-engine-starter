@@ -13,7 +13,12 @@ from xau.calc.fimathe import CRInput, Side, load_fimathe_params
 from xau.calc.fimathe.params import CRMode, GeometryMode, PriceBasis
 from xau.calc.fimathe.result import JsonObject, JsonValue
 from xau.calc.types import MISSING, Timeframe
-from xau.db import PLAN_WRITE_ADVISORY_LOCK_KEY, acquire_write_lock
+from xau.db import (
+    PLAN_WRITE_ADVISORY_LOCK_KEY,
+    VERDICT_WRITE_ADVISORY_LOCK_KEY,
+    acquire_write_lock,
+    dialect_name,
+)
 from xau.jsonutil import ApiError, to_jsonable
 from xau.models import FimathePlan, FimathePlanEvent
 from xau.services.channel import (
@@ -26,6 +31,7 @@ from xau.services.channel import (
     with_geometry,
 )
 from xau.services.price_source import resolve_price_source
+from xau.services.verdicts import open_verdict_ids_for_plan
 from xau.settings import Settings
 from xau.timeutil import ET
 
@@ -46,6 +52,12 @@ def trading_week_end(at: datetime) -> datetime:
 def lock_plan_writes(session: Session) -> None:
     """Serializa a leitura do relógio, a seleção do plano e a gravação entre escritores."""
     acquire_write_lock(session, PLAN_WRITE_ADVISORY_LOCK_KEY)
+
+
+def lock_plan_and_verdict_writes(session: Session) -> None:
+    lock_plan_writes(session)
+    if dialect_name(session) == "postgresql":
+        acquire_write_lock(session, VERDICT_WRITE_ADVISORY_LOCK_KEY)
 
 
 def get_plan(session: Session, plan_id: str, asof: datetime) -> FimathePlan:
@@ -133,6 +145,7 @@ def plan_payload(
     return {
         "plan_id": plan.plan_id,
         "symbol": plan.symbol,
+        "price_source": plan.params_snapshot_json.get("price_source", MISSING),
         "side": plan.side,
         "status": events[-1].status if events else plan.status,
         "created_at": plan.created_at,
@@ -160,9 +173,7 @@ def plan_is_active_at(session: Session, plan: FimathePlan, asof: datetime) -> bo
     return (events[-1].status if events else plan.status) == "active"
 
 
-def active_plan(
-    session: Session, symbol: str, asof: datetime, side: Side | None = None
-) -> dict[str, Any]:
+def active_plan(session: Session, symbol: str, asof: datetime, side: Side | None = None) -> dict[str, Any]:
     plans = _current_active(session, symbol, asof, side)
     return {"plan": plan_payload(session, plans[0], asof) if plans else MISSING}
 
@@ -187,6 +198,22 @@ def list_plans(
     return [plan_payload(session, plan, asof, events=grouped[plan.plan_id]) for plan in plans]
 
 
+def _check_expected_open_verdicts(
+    session: Session, plan_id: str | None, expected: Sequence[str] | None
+) -> None:
+    if expected is None:
+        return
+    # Both endpoints already hold the plan lock. Always lock PLAN before VERDICT.
+    # SQLite already serializes all writers with the plan lock (BEGIN IMMEDIATE).
+    if dialect_name(session) == "postgresql":
+        acquire_write_lock(session, VERDICT_WRITE_ADVISORY_LOCK_KEY)
+    actual = open_verdict_ids_for_plan(session, plan_id) if plan_id is not None else []
+    if sorted(actual) != sorted(set(expected)):
+        raise ApiError(
+            409, "open_verdicts_changed", "open executions on this plan changed; review before proceeding"
+        )
+
+
 def create_plan(
     session: Session,
     settings: Settings,
@@ -195,6 +222,7 @@ def create_plan(
     *,
     valid_until: datetime | None,
     created_from: str | None,
+    expected_open_verdict_ids: Sequence[str] | None = None,
     expected_active_plan_id: str | None = None,
 ) -> FimathePlan:
     valid_until = valid_until if valid_until is not None else trading_week_end(now)
@@ -223,6 +251,9 @@ def create_plan(
             raise ApiError(
                 409, "active_plan_changed", "active plan on this side changed; review before replacing"
             )
+    _check_expected_open_verdicts(
+        session, previous[0].plan_id if previous else None, expected_open_verdict_ids
+    )
     plan = FimathePlan(
         plan_id=plan_id,
         created_at=now,
@@ -265,7 +296,14 @@ def create_plan(
     return plan
 
 
-def close_plan(session: Session, plan_id: str, reason: CloseReason, now: datetime) -> FimathePlan:
+def close_plan(
+    session: Session,
+    plan_id: str,
+    reason: CloseReason,
+    now: datetime,
+    *,
+    expected_open_verdict_ids: Sequence[str] | None = None,
+) -> FimathePlan:
     plan = get_plan(session, plan_id, now)
     events = _events(session, plan_id, now)
     status = events[-1].status if events else plan.status
@@ -273,6 +311,7 @@ def close_plan(session: Session, plan_id: str, reason: CloseReason, now: datetim
         if status == "closed" and events and events[-1].reason == reason:
             return plan
         raise ApiError(409, "plan_not_active", "plan already has a final status")
+    _check_expected_open_verdicts(session, plan_id, expected_open_verdict_ids)
     session.add(FimathePlanEvent(plan_id=plan_id, created_at=now, status="closed", reason=reason))
     session.flush()
     return plan

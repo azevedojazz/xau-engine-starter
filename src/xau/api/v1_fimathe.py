@@ -20,6 +20,7 @@ from xau.services.fimathe_plans import (
     create_plan,
     get_plan,
     list_plans,
+    lock_plan_and_verdict_writes,
     lock_plan_writes,
     plan_payload,
 )
@@ -30,6 +31,7 @@ router = APIRouter(prefix="/v1/fimathe", tags=["fimathe"])
 
 
 class PlanInput(MarkingInput):
+    expected_open_verdict_ids: list[str] | None = None
     expected_active_plan_id: Annotated[str, Field(max_length=32)] | None = None
     symbol: str | None = None
     note: str | None = None
@@ -38,6 +40,7 @@ class PlanInput(MarkingInput):
 
 
 class CloseInput(BaseModel):
+    expected_open_verdict_ids: list[str] | None = None
     model_config = ConfigDict(extra="forbid")
 
     reason: CloseReason
@@ -112,7 +115,10 @@ def post_plan(
 ) -> Response:
     state = request.app.state
     _symbol(request, body.symbol)
-    lock_plan_writes(session)
+    if body.expected_open_verdict_ids is not None:
+        lock_plan_and_verdict_writes(session)
+    else:
+        lock_plan_writes(session)
     now, _ = request_time(request)
     rules: ChannelRules = state.channel_rules
     params = with_geometry(rules.params, body.geometry_mode)
@@ -128,6 +134,7 @@ def post_plan(
         now,
         valid_until=valid_until,
         created_from=body.created_from,
+        expected_open_verdict_ids=body.expected_open_verdict_ids,
         expected_active_plan_id=body.expected_active_plan_id,
     )
     payload = plan_payload(session, plan, now)
@@ -179,9 +186,14 @@ def post_close_plan(
     _principal: Annotated[Principal, Depends(require_scope("verdicts"))],
     session: DbSession,
 ) -> Response:
-    lock_plan_writes(session)
+    if body.expected_open_verdict_ids is not None:
+        lock_plan_and_verdict_writes(session)
+    else:
+        lock_plan_writes(session)
     now, _ = request_time(request)
-    plan = close_plan(session, plan_id, body.reason, now)
+    plan = close_plan(
+        session, plan_id, body.reason, now, expected_open_verdict_ids=body.expected_open_verdict_ids
+    )
     payload = plan_payload(session, plan, now)
     session.commit()
     return json_response(request, payload)

@@ -53,6 +53,51 @@ def test_outcome_first_touch_and_excursions(direction):
     assert label_outcome(row, payload, []) is None
 
 
+def test_t2_when_t1_is_behind_entry_or_absent():
+    row = VerdictRow(action="enter", side="buy", entry=132, stop=128, target_label="T2")
+    payload = dossier_payload(targets=[{"label": "T1", "price": 130}, {"label": "T2", "price": 140}])
+    bars = [Bar(START, 132, 135, 131, 133), Bar(START + timedelta(minutes=15), 133, 134, 128, 129)]
+    loss = label_outcome(row, payload, bars)
+    assert loss.hit_t1_first == MISSING and loss.hit_t2_first is False
+    assert loss.r_multiple == -1 and loss.hit_stop_first is True
+
+    payload["fimathe"]["targets"][0]["price"] = None
+    win = label_outcome(row, payload, [Bar(START, 132, 140, 131, 139)], START + timedelta(hours=1))
+    assert win.hit_t1_first == MISSING and win.hit_t2_first is True
+    assert win.r_multiple == 2 and win.hit_stop_first is False
+
+
+def test_weekly_t1_only_counts_eligible_entries(client, factory, clock, settings):
+    clock.now = START
+    settings.calib_min_sample = 1
+    payload = dossier_payload(targets=[{"label": "T1", "price": 130}, {"label": "T2", "price": 140}])
+    insert_dossier(factory, DOS, payload)
+    for p, entry in [(0.7, 132), (0.8, 129), (0.9, 132)]:
+        b = body(entry=entry, stop=128, target=140, target_label="T2", answers__action__p=p)
+        assert post(client, b).status_code == 201
+    with factory.begin() as session:
+        session.execute(insert(BarRow), [_row(START, 132), _row(START + timedelta(minutes=15), 129)])
+    clock.advance(hours=1)
+    params = {"week": "2026-W50", "horizon_h": 1}
+    report = client.get(PATH, headers=hdr("read"), params=params).json()
+    total = report["enter_all"]
+    assert (total["n"], total["green"], total["green_rate"]) == (3, 1, 1)
+    assert total["green_t2_rate"] == 0 and total["hit_stop_first"] == 2
+    group = report["enter_by_probability"][0]
+    assert (total["n_t1"], total["n_t2"]) == (1, 3)
+    assert (group["status"], group["status_t1"], group["status_t2"]) == ("ok", "inconclusive", "ok")
+    markdown = client.get(PATH + ".md", headers=hdr("read"), params=params).text
+    assert "pendentes 0 · indisponíveis 0" in markdown
+    assert "T2 · n_t1=1 (ok) · n_t2=3 (ok)" in markdown
+    assert "n_t1=0 (inconclusive) · n_t2=1 (ok)" in markdown
+    assert group["n"] == 1 and group["green"] == group["green_rate"] == MISSING
+    assert report["monotonic_check"]["higher_buckets_win_more"] == "inconclusive"
+    assert (
+        "| 0.70-0.79 | 1 | missing | missing |"
+        in client.get(PATH + ".md", headers=hdr("read"), params=params).text
+    )
+
+
 def test_hypothetical_entry_uses_saved_trigger_and_handles_missing_levels():
     row = VerdictRow(action="pass", side="buy", entry=100, target=101, stop=99, target_label="T2")
     payload = dossier_payload(preferred_target=MISSING, trigger__bar={"c": 4080}, stop_suggestion__price=4070)

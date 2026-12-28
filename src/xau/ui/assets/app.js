@@ -1,6 +1,7 @@
 import { brt, indicators, price, resetZoom, setBars, setLevels, theme } from "./chart.js";
 
 const $ = id => document.getElementById(id);
+const samePrice = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.round(a * 100) === Math.round(b * 100);
 const known = value => value != null && value !== "missing";
 const show = value => known(value) ? String(value) : "—";
 function sideLabel(side) {
@@ -67,6 +68,7 @@ let manual;
 let dossier;
 let verdicts = [];
 let timer;
+let barRetries = 0;
 let retryAt = 0;
 
 const retryDelays = [4000, 8000];
@@ -128,13 +130,15 @@ async function api(path, options) {
   }
   if (status === 403 && (path.startsWith("verdicts") || method !== "GET")) {
     verdictAccessDenied = true;
-    if (recording) finishRecord();
+    if (recording) finishRecord(false);
     else controls();
     checks();
     $("filter").disabled = true;
   }
   if (status === 409) {
-    throw Object.assign(new Error("409 · Conflito. Confira o registro existente antes de continuar."), { status });
+    const payload = await response.json().catch(() => ({}));
+    const code = payload?.error?.code;
+    throw Object.assign(new Error("409 · Conflito. Confira o registro existente antes de continuar."), { status, code });
   }
   if (status === 403) throw new Error(method !== "GET" || path.startsWith("verdicts")
     ? "403 · Use uma chave verdicts para acessar os vereditos."
@@ -149,17 +153,34 @@ async function api(path, options) {
 function clearSession() {
   // Descarta também respostas de consultas iniciadas com a chave anterior.
   requests.clear();
+  sessionGeneration++;
+  verdictSeq = openSnapshotSeq = verdictMutationSeq = 0;
+  verdictRowsRetried = false;
+  openTruncated = false;
+  selectedOpenId = undefined;
+  verdictCache.clear();
+  supersededVerdicts.clear();
+  closedVerdictIds.clear();
+  observedCrossings.clear();
+  frozenAtMs = undefined;
   verdicts = [];
   recent = [];
+  openVerdicts = [];
+  openLoaded = false;
+  $("orphanOpen").hidden = true;
+  openLookupFailed = false;
+  reloading = false;
+  barRetries = 0;
   activePlan = undefined;
   connected = false;
   pendingPlan = manual = undefined;
-  if (recording) finishRecord();
+  if (recording) finishRecord(false);
   closeDetail();
   $("manual").reset();
   toggle("edit", "manual", false);
   for (const id of ["rows", "manualPreview", "news", "events"]) $(id).replaceChildren();
-  for (const id of ["history", "selected", "summary", "json", "snapshot"]) $(id).textContent = "";
+  for (const id of ["history", "selected", "summary", "json", "snapshot", "planWarning",
+    "recordStatus", "resultStatus", "planStatus", "gatePreview"]) $(id).textContent = "";
   for (const name of patchFields) {
     const input = field("result", name);
     input.value = input.dataset.initial = "";
@@ -192,6 +213,19 @@ let activePlan;
 let chartLoaded = false;
 let fallback = false;
 let recent = [];
+let openVerdicts = [];
+let sessionGeneration = 0;
+let verdictSeq = 0, openSnapshotSeq = 0, verdictMutationSeq = 0;
+let verdictRowsRetried = false;
+let openTruncated = false, selectedOpenId;
+const realResultFields = ["fill_price", "close_price", "closed_at", "manual_result_r"];
+const hasRealResult = v => realResultFields.some(name => known(v?.[name]));
+const verdictCache = new Map();
+const supersededVerdicts = new Map();
+const closedVerdictIds = new Set();
+const observedCrossings = new Map();
+let openLoaded = false;
+let openLookupFailed = false;
 let verdictAccessDenied = false;
 let verdictLookupFailed = false;
 let sourceLabel = "Fonte —";
@@ -285,7 +319,8 @@ function managementView(m) {
   const high = alerts.find(a => a.severity === "high");
   const caution = alerts.find(a => a.severity === "caution");
   const tone = high ? "red" : caution ? "amber" : "green";
-  const title = high ? "Alerta de gestão" : caution ? "Atenção" : "Gatilho ativo · Acompanhar";
+  const title = high ? "Alerta de gestão" : caution ? "Atenção"
+    : alerts.length ? "Acompanhar · " + (reasons[alerts[0].code] ?? alerts[0].code) : "Gatilho ativo · Acompanhar";
   const code = (high ?? caution ?? alerts[0])?.code;
   return { alerts, tone, title, reason: reasons[code] ?? code };
 }
@@ -302,23 +337,141 @@ function step(id, text, tone = "muted") {
   status.className = tone;
 }
 
-function renderProgress(data) {
+function renderProgress(data, openVerdict) {
   const tones = criteria.map(id => $(id).className);
-  const met = tones.filter(tone => tone === "positive").length;
+  const met = ["opMacro", "opSession", "opTrigger", "opJournal"].filter(id => $(id).className === "positive").length;
+  const cost = $("opTarget").textContent;
+  const suffix = cost === "Sem cotação" ? " · sem cotação" : /^[✓!] T2 /.test(cost) ? " · " + cost.slice(2) : "";
   $("opStages").replaceChildren(...tones.map(tone => node("span", "", tone)));
-  $("opSummary").textContent = !data ? "Sem dossiê"
-    : data.session?.liquidity_session === "market_closed" ? "Mercado fechado" : met + " de 5 critérios";
+  const closed = (data ? marketPauseState(data) : clockPauseState()).kind === "closed";
+  $("opSummary").textContent = !data
+    ? (!verdictAccessDenied && openLoaded && openVerdicts.length
+      ? (closed ? "Posição aberta · Fechado" : "Posição aberta · Sem dossiê") : "Sem dossiê")
+    : openVerdict ? "Em operação · " + (closed ? "Fechado" : openVerdict.verdict_id)
+    : closed ? "Mercado fechado" : met + " de 4 critérios" + suffix;
 }
 
-function sessionStep(session, pause) {
-  if (session === "market_closed" || session === "ny_late" || (Number.isFinite(pause) && pause <= 60)) {
+let frozenAtMs;
+
+function currentClockMs() {
+  return recording && Number.isFinite(frozenAtMs) ? frozenAtMs : Date.now();
+}
+
+const nyCalendar = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York", weekday: "short", year: "numeric", month: "numeric", day: "numeric",
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+function nyWall(ms) {
+  const parts = Object.fromEntries(nyCalendar.formatToParts(ms).map(p => [p.type, p.value]));
+  return { year: +parts.year, month: +parts.month, day: +parts.day, weekday: parts.weekday,
+    hour: parts.hour % 24, minute: +parts.minute };
+}
+
+function isNyWeekendClosed(ms) {
+  const { weekday, hour } = nyWall(ms);
+  return weekday === "Sat" || (weekday === "Fri" && hour >= 17) || (weekday === "Sun" && hour < 18);
+}
+
+function isNyMarketOpen(ms) {
+  const { weekday, hour } = nyWall(ms);
+  return !isNyWeekendClosed(ms) && !(hour === 17 && ["Mon", "Tue", "Wed", "Thu"].includes(weekday));
+}
+
+function nyWallToUtcMs(year, month, day, hour, minute) {
+  const desired = Date.UTC(year, month - 1, day, hour, minute);
+  let ms = desired;
+  for (let i = 0; i < 2; i++) {
+    const wall = nyWall(ms);
+    ms += desired - Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute);
+  }
+  return ms;
+}
+
+function latestReopenMs(ms) {
+  const { year, month, day } = nyWall(ms);
+  for (let i = 0; i < 7; i++) {
+    const candidate = nyWallToUtcMs(year, month, day - i, 18, 0);
+    if (candidate <= ms && !isNyWeekendClosed(candidate)) return candidate;
+  }
+  return NaN;
+}
+
+function marketPauseState(data) {
+  const unknown = { kind: "unknown", remaining: NaN, remainingMs: NaN };
+  if (!data) return unknown;
+  const session = data.session;
+  const nowMs = currentClockMs();
+  const asofMs = Date.parse(data.asof_utc);
+  const nextPauseMs = Date.parse(session?.next_daily_pause_utc);
+  const rawPauseMin = session?.ny_daily_pause_in_minutes;
+  const absolute = Number.isFinite(nextPauseMs);
+  const closed = { kind: "closed", remaining: 0, remainingMs: 0, refMs: absolute ? nowMs : asofMs };
+  const reopened = { kind: "reopen_stale", remaining: 0, remainingMs: 0 };
+  if (session?.liquidity_session === "market_closed") {
+    if (Number.isFinite(asofMs) && isNyWeekendClosed(asofMs) && isNyMarketOpen(nowMs) &&
+        (absolute || nowMs - asofMs < 7 * 86400000) && asofMs < latestReopenMs(nowMs)) return reopened;
+    return closed;
+  }
+  if (absolute) {
+    if (isNyWeekendClosed(nowMs)) return closed;
+    if (!isNyMarketOpen(nowMs)) return { kind: "in_pause", remaining: 0, remainingMs: 0 };
+    if (Number.isFinite(asofMs) && asofMs < latestReopenMs(nowMs)) return reopened;
+  } else if (rawPauseMin === 0 && Number.isFinite(asofMs) && isNyWeekendClosed(asofMs)) return closed;
+  const duringPause = pauseEndMs => nowMs < pauseEndMs
+    ? { kind: "in_pause", remaining: 0, remainingMs: 0, pauseEndMs }
+    : { ...unknown, kind: "reopen_stale", pauseEndMs };
+  // Durante a pausa o motor já aponta para as 17h do próximo pregão.
+  if (!absolute && rawPauseMin === 0) {
+    if (!Number.isFinite(asofMs)) return { kind: "in_pause", remaining: 0, remainingMs: 0 };
+    const parts = Object.fromEntries(nyClock.formatToParts(asofMs).map(p => [p.type, Number(p.value)]));
+    return duringPause((Math.floor(asofMs / 60000) + (18 - parts.hour) * 60 - parts.minute) * 60000);
+  }
+  const elapsed = Number.isFinite(eventStart) ? Math.floor((nowMs - eventStart) / 60000) : 0;
+  const remainingMs = Number.isFinite(nextPauseMs) ? nextPauseMs - nowMs : NaN;
+  const remaining = Number.isFinite(remainingMs) ? Math.ceil(remainingMs / 60000)
+    : Number.isFinite(rawPauseMin) ? rawPauseMin - elapsed : NaN;
+  if (!Number.isFinite(remaining)) return unknown;
+  if (remaining <= 0) return { kind: "in_pause", remaining: 0, remainingMs: 0 };
+  const kind = remainingMs < 60000 ? "imminent" : remaining <= 15 ? "closing_soon"
+    : remaining <= 60 ? "prep_close" : "open";
+  return { kind, remaining, remainingMs };
+}
+
+function clockPauseState() {
+  const nowMs = currentClockMs();
+  if (isNyWeekendClosed(nowMs) || healthData?.market_open === false)
+    return { kind: "closed", remaining: 0, remainingMs: 0, refMs: nowMs };
+  if (!isNyMarketOpen(nowMs)) return { kind: "in_pause", remaining: 0, remainingMs: 0 };
+  const wall = nyWall(nowMs);
+  let dayOffset = wall.hour >= 17 ? 1 : 0;
+  let nextPauseMs = nyWallToUtcMs(wall.year, wall.month, wall.day + dayOffset, 17, 0);
+  while (nextPauseMs <= nowMs || ["Sat", "Sun"].includes(nyWall(nextPauseMs).weekday)) {
+    dayOffset++;
+    nextPauseMs = nyWallToUtcMs(wall.year, wall.month, wall.day + dayOffset, 17, 0);
+  }
+  const remainingMs = nextPauseMs - nowMs;
+  const remaining = Math.ceil(remainingMs / 60000);
+  const kind = remainingMs < 60000 ? "imminent" : remaining <= 15 ? "closing_soon"
+    : remaining <= 60 ? "prep_close" : "open";
+  return { kind, remaining, remainingMs };
+}
+
+function sessionStep(data, openVerdict) {
+  const hasAnyOpen = Boolean(openVerdict || (!verdictAccessDenied && openLoaded && openVerdicts.length));
+  const { kind } = data ? marketPauseState(data) : (hasAnyOpen ? clockPauseState() : { kind: "unknown" });
+  if (hasAnyOpen && kind === "closed") step("opSession", "! Fechado", "negative");
+  else if (kind === "reopen_stale") step("opSession", "! Atualizar", "gold");
+  else if (hasAnyOpen && kind === "in_pause") step("opSession", "! Em pausa", "negative");
+  else if (hasAnyOpen && ["closing_soon", "imminent"].includes(kind)) step("opSession", "! Encerrar < 17h", "negative");
+  else if (data?.session?.liquidity_session === "ny_late" || !["open", "unknown"].includes(kind))
     step("opSession", "! Atenção", "gold");
-  } else if (!Number.isFinite(pause) || !sessions[session]) step("opSession", "—");
-  else step("opSession", "✓ OK", "positive");
+  else if (kind === "open") step("opSession", "✓ OK", "positive");
+  else step("opSession", "—");
 }
 
-function operationalPipeline(data, [daily, h4], lateLimit, hasQuote) {
-  const f = data?.fimathe, s = data?.session, e = data?.execution;
+function operationalPipeline(data, [daily, h4], lateLimit, hasQuote, openVerdict) {
+  const f = data?.fimathe, e = data?.execution;
   const warming = data?.trend?.d1?.bars_available < 300 || data?.trend?.h4?.bars_available < 300;
   if (!known(f?.side_resolved)) step("opMacro", "Sem lado resolvido");
   else if ([daily, h4].includes("Sem histórico")) step("opMacro", "Sem histórico");
@@ -327,34 +480,56 @@ function operationalPipeline(data, [daily, h4], lateLimit, hasQuote) {
   else step("opMacro", "✓ OK", "positive");
   $("macroHint").textContent = warming ? "EMA200 · requer 300 barras" : "D1 a favor · H4 não contra";
 
-  sessionStep(s?.liquidity_session, s?.ny_daily_pause_in_minutes);
+  sessionStep(data, openVerdict);
 
   const invalid = f?.state === "invalidated" || f?.state_detail?.invalidated === true;
   const active = !invalid && f?.trigger?.occurred === true;
   const consumed = f?.consumed?.trigger_close_consumed_pct;
   if (invalid) step("opTrigger", "✕ Invalidado", "negative");
+  else if (openVerdict) step("opTrigger", "Posição aberta", "muted");
   else if (!active) step("opTrigger", "Aguardando");
   else if (!Number.isFinite(consumed)) step("opTrigger", "—");
   else if (consumed > lateLimit) step("opTrigger", "! Atrasado", "gold");
   else if (f.consumed.late_flag === true) step("opTrigger", "! Atrasado (extremo)", "gold");
   else step("opTrigger", "✓ OK", "positive");
 
-  if (!hasQuote) step("opTarget", "Sem cotação");
+  const pos = openVerdict ? positionMetrics(data, openVerdict) : undefined;
+  if (pos) renderPositionCosts(data, pos);
+  else if (!hasQuote) step("opTarget", "Sem cotação");
   else if (!Number.isFinite(e?.estimated_r_t2)) step("opTarget", "T2 indisponível");
   else if (e.estimated_r_t2 < 1) step("opTarget", "! T2 < 1R", "gold");
   else step("opTarget", "✓ T2 ≥ 1R", "positive");
 
   const mv = managementView(data?.management);
+  let hint = "";
   if (!data) step("opJournal", "—");
-  else if (invalid) step("opJournal", "✕ Invalidado", "negative");
-  else if (mv.tone === "red") step("opJournal", "! Alerta alto", "negative");
-  else if (mv.tone === "amber") step("opJournal", "! Atenção", "gold");
-  else if (active) step("opJournal", "✓ Gestão limpa", "positive");
-  else step("opJournal", "Aguardando");
-  $("managementHint").textContent = invalid ? "Registrar pass no Diário"
-    : mv.tone === "red" ? "Revisar posição" : mv.tone === "amber" ? mv.reason ?? ""
-    : data && !active ? "Sem gatilho · aguardar ou pass" : "";
-  renderProgress(data);
+  else if (invalid) {
+    step("opJournal", "✕ Invalidado", "negative");
+    hint = openVerdict ? "Conferir posição aberta e registrar resultado no Diário" : "Registrar pass no Diário";
+  } else if (pos?.stopBreached) {
+    step("opJournal", "! Stop ultrapassado", "negative");
+    hint = "Conferir posição e registrar fechamento no Diário" + estimateNote(pos);
+  } else if (mv.tone === "red") {
+    step("opJournal", "! Alerta alto", "negative");
+    hint = "Revisar posição";
+  } else if (pos?.targetReached) {
+    step("opJournal", "! Alvo atingido", "gold");
+    hint = "Alvo " + pos.targetTag + " atingido · conferir saída no Diário" + estimateNote(pos) +
+      (mv.tone === "amber" && mv.reason ? " (" + mv.reason + ")" : "");
+  } else if (data.management?.reasons?.includes("plan_not_active")) {
+    step("opJournal", "! Plano inativo", "gold");
+    hint = "Plano encerrado ou substituído — conferir antes de registrar";
+  } else if (mv.tone === "amber") {
+    step("opJournal", "! Atenção", "gold");
+    hint = mv.reason ?? "";
+  } else {
+    if (mv.tone === "green" && mv.alerts.length) step("opJournal", "Acompanhar · info", "positive");
+    else if (active) step("opJournal", "✓ Gestão limpa", "positive");
+    else step("opJournal", "Aguardando");
+    hint = mv.alerts.length ? mv.reason ?? "" : !active ? "Sem gatilho · aguardar ou pass" : "";
+  }
+  $("managementHint").textContent = hint;
+  renderProgress(data, openVerdict);
 }
 
 function registeredEntry(v) {
@@ -369,30 +544,206 @@ function findOpenVerdict() {
   if (dossier.management?.reasons?.includes("plan_not_active")) return undefined;
   const planId = dossier.fimathe?.marking?.plan_id;
   if (!known(planId) || planId !== activePlan.plan_id) return undefined;
-  const start = Date.parse(activePlan.created_at);
-  if (!Number.isFinite(start)) return undefined;
-  return recent.find(v => {
-    const created = Date.parse(v.created_at);
-    return v.action === "enter" && v.executed === true && !v.superseded_by?.length &&
-      !verdicts.some(row => row.verdict_id === v.verdict_id && row.superseded_by?.length) &&
-      !known(v.closed_at) && !known(v.close_price) && !known(v.manual_result_r) &&
-      v.side === activePlan.side && Number.isFinite(created) && created >= start;
+  return openForPlan(planId);
+}
+
+function openForPlan(planId) {
+  const positions = positionsForPlan(planId);
+  return positions.find(v => v.verdict_id === selectedOpenId) ?? positions[0];
+}
+
+function supersededList(v) {
+  return v.superseded_by?.length ? v.superseded_by : (supersededVerdicts.get(v.verdict_id) ?? []);
+}
+
+function superseded(v) {
+  return supersededList(v).length > 0;
+}
+
+function isOpenExecution(v) {
+  return !closedVerdictIds.has(v.verdict_id) && v.action === "enter" && v.executed === true && !superseded(v) &&
+    !known(v.closed_at) && !known(v.close_price) && !known(v.manual_result_r);
+}
+
+function positionsForPlan(planId) {
+  if (verdictAccessDenied || !known(planId)) return [];
+  return (openLoaded ? openVerdicts : recent).filter(v =>
+    known(v.plan_id) && v.plan_id === planId && isOpenExecution(v));
+}
+
+function isIrreversiblyClosed(v) {
+  return Boolean(v?.superseded_by?.length || known(v?.closed_at) || known(v?.close_price) || known(v?.manual_result_r));
+}
+
+function recordSuperseded(oldId, newId) {
+  if (!known(oldId) || !known(newId)) return;
+  const list = supersededVerdicts.get(oldId) ?? [];
+  if (!list.includes(newId)) supersededVerdicts.set(oldId, [...list, newId]);
+  closedVerdictIds.add(oldId);
+  observedCrossings.delete(oldId);
+  openVerdicts = openVerdicts.filter(v => v.verdict_id !== oldId);
+  const prev = verdictCache.get(oldId);
+  if (prev) {
+    const data = { ...prev.data, superseded_by: supersededList(prev.data) };
+    verdictCache.set(oldId, { data, seq: prev.seq });
+  }
+}
+
+function mergeMonotonic(v) {
+  const id = v.verdict_id;
+  if (known(v.supersedes)) recordSuperseded(v.supersedes, id);
+  if (v.superseded_by?.length) {
+    const existing = supersededVerdicts.get(id) ?? [];
+    supersededVerdicts.set(id, [...new Set([...existing, ...v.superseded_by])]);
+  }
+  const merged = { ...v, superseded_by: supersededList(v) };
+  if (hasRealResult(merged)) merged.executed = true;
+  if (isIrreversiblyClosed(merged)) {
+    closedVerdictIds.add(id);
+    observedCrossings.delete(id);
+  }
+  return merged;
+}
+
+function canonicalVerdict(v) {
+  if (!v) return v;
+  const cached = verdictCache.get(v.verdict_id)?.data;
+  return cached ? mergeMonotonic(cached) : mergeMonotonic(v);
+}
+
+function acceptVerdict(v, seq, { force = false, fromOpenQuery = false } = {}) {
+  const id = v.verdict_id;
+  if (known(v.supersedes)) recordSuperseded(v.supersedes, id);
+  const prev = verdictCache.get(id);
+  if (prev && !force) {
+    const older = seq < prev.seq;
+    const merged = { ...(older ? prev.data : v) };
+    const other = older ? v : prev.data;
+    let regressed = false, executedConflict = false;
+    for (const field of realResultFields) {
+      if (!known(merged[field]) && known(other[field])) {
+        merged[field] = other[field];
+        if (!older) regressed = true;
+      }
+    }
+    merged.superseded_by = supersededList({
+      ...merged,
+      superseded_by: [...new Set([
+        ...(prev.data.superseded_by ?? []),
+        ...(v.superseded_by ?? []),
+        ...(supersededVerdicts.get(id) ?? []),
+      ])],
+    });
+    if (hasRealResult(merged)) {
+      if (!older && v.executed === false) regressed = true;
+      merged.executed = true;
+    } else if (prev.data.executed === true && v.executed === false) {
+      executedConflict = true;
+      if (!fromOpenQuery) merged.executed = true;
+    }
+    const data = mergeMonotonic(merged);
+    verdictCache.set(id, { data, seq: Math.max(prev.seq, seq) });
+    return { data, regressed, executedConflict };
+  }
+  const data = mergeMonotonic(v);
+  verdictCache.set(id, { data, seq });
+  return { data, regressed: false, executedConflict: false };
+}
+
+function reconcileVerdicts(list, { fromOpenQuery = false, seq = verdictSeq, authoritativeSingle = false } = {}) {
+  const page = fromOpenQuery ? list.slice(0, 100) : list;
+  const byId = new Map(openVerdicts.map(v => [v.verdict_id, v]));
+  let staleConflict = false, needsOpenRefresh = false;
+  const stale = fromOpenQuery && (seq < openSnapshotSeq || seq < verdictMutationSeq);
+  if (fromOpenQuery) byId.clear();
+  const canonical = page.map(v => {
+    const id = v.verdict_id, prev = verdictCache.get(id);
+    const { data: canon, regressed, executedConflict } = acceptVerdict(v, seq, {
+      force: authoritativeSingle, fromOpenQuery,
+    });
+    if (fromOpenQuery || authoritativeSingle) {
+      if (isOpenExecution(canon)) byId.set(id, canon);
+      else byId.delete(id);
+      if (fromOpenQuery && (regressed || (prev && prev.seq > seq))) needsOpenRefresh = true;
+    } else {
+      if (isIrreversiblyClosed(canon) || superseded(canon)) byId.delete(id);
+      else if (isOpenExecution(canon)) {
+        if (!openLoaded || byId.has(id)) byId.set(id, canon);
+        else if (seq > openSnapshotSeq && seq > verdictMutationSeq) needsOpenRefresh = true;
+      }
+      if (!isIrreversiblyClosed(canon) && !superseded(canon) &&
+          ((v.executed === false && (byId.has(id) || executedConflict)) || regressed)) {
+        needsOpenRefresh = true;
+      }
+    }
+    return canon;
   });
+  if (stale) {
+    syncSelectedDetail();
+    return { stale: true, staleConflict: false };
+  }
+  if (fromOpenQuery) {
+    openSnapshotSeq = seq;
+    openLoaded = true;
+    openTruncated = list.length > 100;
+    staleConflict = page.some(v => closedVerdictIds.has(v.verdict_id));
+    openLookupFailed = staleConflict;
+    for (const { verdict_id: id } of openVerdicts) {
+      const entry = verdictCache.get(id);
+      if (entry && entry.seq > seq && isOpenExecution(entry.data)) {
+        byId.set(id, entry.data);
+        needsOpenRefresh = true;
+      }
+    }
+  }
+  openVerdicts = [...byId.values()].filter(v => isOpenExecution(v)).sort((a, b) =>
+    Date.parse(b.created_at) - Date.parse(a.created_at) || b.verdict_id.localeCompare(a.verdict_id));
+  syncSelectedDetail();
+  return { stale: false, staleConflict, needsOpenRefresh, canonical };
+}
+
+function reconcilePartial(list, seq, allowOpenRefresh = true) {
+  const { canonical, needsOpenRefresh } = reconcileVerdicts(list, { seq });
+  if (allowOpenRefresh && needsOpenRefresh) loadOpenVerdicts(false);
+  return canonical;
+}
+
+function savedVerdict(saved, oldId) {
+  verdictMutationSeq = ++verdictSeq;
+  verdictRowsRetried = false;
+  for (const name of ["openVerdicts", "verdicts", "recent"]) requests.delete(name);
+  if (oldId) recordSuperseded(oldId, saved.verdict_id);
+  if (selectedOpenId === oldId) selectedOpenId = saved.verdict_id;
+  reconcileVerdicts([saved], { authoritativeSingle: true });
+  recent = recent.map(v => v.verdict_id === saved.verdict_id ? saved : v);
+  if (!openLoaded && isOpenExecution(saved) && !recent.some(v => v.verdict_id === saved.verdict_id))
+    recent.unshift(saved);
+  checks();
+}
+
+function triggerCloseIso(f) {
+  const close = new Date(Date.parse(f?.trigger?.bar_open_utc) + 15 * 60000);
+  return Number.isFinite(close.getTime()) ? close.toISOString() : undefined;
 }
 
 function journalNote(linked, openVerdict) {
   if (!dossier) return "";
   if (verdictAccessDenied) return "Diário · acesso restrito";
-  if (verdictLookupFailed) return "Diário indisponível";
   if (openVerdict) return "Em operação · " + openVerdict.verdict_id;
+  if (verdictLookupFailed) return "Diário indisponível";
+  if (!linked && activePlan) {
+    const since = Date.parse(triggerCloseIso(dossier.fimathe) || activePlan.created_at);
+    const prev = recent.find(v => v.plan_id === activePlan.plan_id && !superseded(v) && Date.parse(v.created_at) >= since);
+    if (prev) return "Decisão anterior · " + prev.action + " (" + prev.verdict_id + ")";
+  }
   return linked ? "Veredito registrado" : "Sem registro no Diário";
 }
 
-function renderDelay(c, limit) {
+function renderDelay(c, limit, openVerdict) {
   const values = [c?.trigger_close_consumed_pct, c?.expansion1_consumed_pct, c?.current_expansion1_consumed_pct];
   const meter = $("delayMeter");
   meter.replaceChildren();
-  $("delayHint").textContent = "Expansão 1 · limite ≤ " + pct(limit);
+  $("delayHint").textContent = (openVerdict ? "Apenas novas entradas" : "Expansão 1") + " · limite ≤ " + pct(limit);
   if (!values.some(Number.isFinite)) {
     $("delay").textContent = "Aparece quando uma vela M15 fechar além da ZN.";
     return;
@@ -439,9 +790,108 @@ function lotStopRisk(data) {
   return { lotRisk, hasLiveEntry };
 }
 
-function decisionContext(data) {
+function renderEntryCosts(data) {
+  const p = data?.price, e = data?.execution;
+  const { lotRisk, hasLiveEntry } = lotStopRisk(data);
+  const lotRiskText = Number.isFinite(lotRisk) && lotRisk > 0 ? "US$ " + price(lotRisk) : "—";
+  const lotRiskRow = fact(hasLiveEntry ? "Risco agora · 0,01" : "Risco ref. · 0,01", lotRiskText);
+  lotRiskRow.title = hasLiveEntry
+    ? "Ask/Bid atual até o stop sugerido pelo motor (0,01 lote = US$ 1 por US$ 1 na XM GOLD)"
+    : "Entrada de referência até o stop sugerido pelo motor (sem cotação ao vivo · XM GOLD)";
+  const highlights = node("dl", "");
+  const estimated = fact("R estimado", "T1 " + price(e?.estimated_r_t1) + " · T2 " + price(e?.estimated_r_t2));
+  estimated.title = "Referência de custo na cotação atual · gate não exige R:R mínimo";
+  highlights.append(estimated, lotRiskRow);
+  $("costHighlights").replaceChildren(highlights);
+  const ratios = [];
+  if (Number.isFinite(p?.spread_vs_cr_size_pct)) ratios.push(pct(p.spread_vs_cr_size_pct) + " CR");
+  if (Number.isFinite(e?.spread_to_risk_pct)) ratios.push(pct(e.spread_to_risk_pct) + " 1R");
+  const spread = price(p?.spread) + (ratios.length ? " (" + ratios.join(" · ") + ")" : "");
+  $("costSpread").replaceChildren(fact("Spread atual", spread));
+}
+
+function targetTag(label) {
+  return ["T1", "T2"].includes(label) ? label : "Alvo";
+}
+
+function positionMetrics(data, openVerdict) {
+  if (!openVerdict) return undefined;
+  const hasQuote = Number.isFinite(data?.price?.bid) && Number.isFinite(data?.price?.ask);
+  const p = data?.price;
+  const { side, target, target_label } = openVerdict;
+  const dir = side === "buy" ? 1 : side === "sell" ? -1 : 0;
+  const entry = registeredEntry(openVerdict);
+  const stop = Number.isFinite(openVerdict.stop) ? openVerdict.stop : data?.fimathe?.stop_suggestion?.price;
+  const rawOrigRisk = dir && Number.isFinite(entry) && Number.isFinite(stop) ? dir * (entry - stop) : NaN;
+  const origRisk = rawOrigRisk > 0 ? rawOrigRisk : NaN;
+  const createdMs = Date.parse(openVerdict.created_at);
+  const asofMs = Date.parse(data?.asof_utc);
+  const time = Date.parse(p?.quote_time_utc);
+  const quoteMs = Number.isFinite(time) ? time : Number.isFinite(asofMs) && Number.isFinite(p?.quote_age_s)
+    ? asofMs - p.quote_age_s * 1000 : NaN;
+  const quotePreEntry = hasQuote && quoteMs < createdMs;
+  const m15PreEntry = Date.parse(p?.last_bar_close_utc) < createdMs;
+  const usedLiveMark = hasQuote && !quotePreEntry;
+  const useBar = !usedLiveMark && Number.isFinite(p?.last_close_m15) && !m15PreEntry;
+  const markPreEntry = !usedLiveMark && !useBar && (quotePreEntry || m15PreEntry);
+  const markPrice = usedLiveMark ? (side === "buy" ? p.bid : p.ask) : useBar ? p.last_close_m15 : NaN;
+  const markTimeIso = !usedLiveMark ? p?.last_bar_close_utc : known(p?.quote_time_utc) ? p.quote_time_utc
+    : Number.isFinite(quoteMs) ? new Date(quoteMs).toISOString() : data?.asof_utc;
+  const clean = v => Number.isFinite(v) && Math.abs(v) < 0.005 ? 0 : v;
+  const pnlUsd = dir && Number.isFinite(entry) && Number.isFinite(markPrice) ? clean(dir * (markPrice - entry)) : NaN;
+  const pnlR = Number.isFinite(pnlUsd) && Number.isFinite(origRisk) ? clean(pnlUsd / origRisk) : NaN;
+  const distStop = Number.isFinite(markPrice) && Number.isFinite(stop) && dir ? dir * (markPrice - stop) : NaN;
+  const distTarget = Number.isFinite(markPrice) && Number.isFinite(target) && dir ? dir * (target - markPrice) : NaN;
+  const targetR = Number.isFinite(origRisk) && Number.isFinite(target) ? clean(dir * (target - entry) / origRisk) : NaN;
+  return { side, dir, entry, stop, origRisk, markPrice, markTimeIso, usedLiveMark, markPreEntry, pnlUsd, pnlR, distStop,
+    stopBreached: Number.isFinite(distStop) && distStop <= 0, target, targetTag: targetTag(target_label),
+    targetR, distTarget, targetReached: Number.isFinite(distTarget) && distTarget <= 0 };
+}
+
+function registeredLevels(data, openVerdict) {
+  const pos = positionMetrics(data, openVerdict);
+  return pos && { entry: pos.entry, stop: pos.stop, target: pos.target, targetLabel: pos.targetTag };
+}
+
+const waitingForMark = "Aguardando cotação ou M15 após a entrada";
+const estimateNote = pos => pos.usedLiveMark ? "" : " (estimativa M15)";
+
+function renderPositionCosts(data, pos) {
+  const p = data?.price;
+  const { side, origRisk, usedLiveMark, pnlUsd, pnlR, distStop, target, targetTag: tag, targetR, distTarget } = pos;
+  if (Number.isFinite(pnlR)) {
+    const sign = pnlR > 0 ? "+" : pnlR < 0 ? "-" : "";
+    const tone = pnlR > 0 ? "positive" : pnlR <= -1 ? "negative" : pnlR < 0 ? "gold" : "muted";
+    step("opTarget", sign + price(Math.abs(pnlR)) + "R", tone);
+  } else step("opTarget", "Posição aberta", "muted");
+
+  const amount = Number.isFinite(pnlUsd)
+    ? (pnlUsd > 0 ? "+US$ " : pnlUsd < 0 ? "-US$ " : "US$ ") + price(Math.abs(pnlUsd)) : "—";
+  const pnl = fact(usedLiveMark ? "PnL atual · 0,01" : "PnL M15 · 0,01", amount,
+    pnlUsd > 0 ? "positive" : pnlUsd < 0 ? "negative" : "");
+  pnl.title = usedLiveMark
+    ? "Saída atual (" + (side === "buy" ? "Bid" : "Ask") + ") vs entrada registrada · 0,01 lote = US$ 1/US$ 1 (XM GOLD)"
+    : "Último fechamento M15 vs entrada registrada (sem cotação ao vivo)";
+  const risk = fact("Risco orig. · 0,01", Number.isFinite(origRisk) ? "US$ " + price(origRisk) : "—");
+  risk.title = "Entrada registrada até o stop do veredito (1R original em 0,01 lote na XM GOLD)";
+  const highlights = node("dl", "");
+  highlights.append(pnl, risk);
+  $("costHighlights").replaceChildren(highlights);
+
+  let targetText = "—";
+  if (Number.isFinite(target)) {
+    const head = tag + (Number.isFinite(targetR) ? " " + price(targetR) + "R" : "");
+    const tail = Number.isFinite(distTarget) ? (distTarget > 0 ? "falta " + price(distTarget) : "atingido") : "";
+    targetText = [head, tail].filter(Boolean).join(" · ");
+  }
+  const stopText = Number.isFinite(distStop) ? (distStop > 0 ? price(distStop) : "atingido") : "—";
+  if (pos.markPreEntry) return $("costSpread").replaceChildren(node("small", waitingForMark, "gold"));
+  $("costSpread").replaceChildren(fact("Alvo real", targetText), fact("Até stop · spread", stopText + " · " + price(p?.spread)));
+}
+
+function decisionContext(data, openVerdict = findOpenVerdict()) {
   const f = data?.fimathe, side = f?.side_resolved;
-  const c = f?.consumed, s = data?.session, p = data?.price, e = data?.execution;
+  const c = f?.consumed, s = data?.session, p = data?.price;
   const alignment = macroAlignment(data, side);
   $("macro").replaceChildren();
   for (const [index, tf] of ["d1", "h4"].entries()) {
@@ -460,30 +910,17 @@ function decisionContext(data) {
   }
   const lateLimit = Number.isFinite(c?.late_threshold_pct) ? c.late_threshold_pct : 50;
   const hasQuote = Number.isFinite(p?.bid) && Number.isFinite(p?.ask);
-  operationalPipeline(data, alignment, lateLimit, hasQuote);
-  renderDelay(c, lateLimit);
+  operationalPipeline(data, alignment, lateLimit, hasQuote, openVerdict);
+  renderDelay(c, lateLimit, openVerdict);
   const session = s?.liquidity_session;
   const sessionTone = !sessions[session] || session === "market_closed" ? "muted" : session === "ny_late" ? "gold" : "positive";
   $("nySession").replaceChildren(fact("Sessão", sessions[session], "badge " + sessionTone),
     fact("Hora NY", Number.isFinite(Date.parse(data?.asof_utc)) ? nyClock.format(new Date(data.asof_utc)) + " NY" : "—"));
-  const { lotRisk, hasLiveEntry } = lotStopRisk(data);
-  const lotRiskText = Number.isFinite(lotRisk) && lotRisk > 0 ? "US$ " + price(lotRisk) : "—";
-  const lotRiskRow = fact(hasLiveEntry ? "Risco agora · 0,01" : "Risco ref. · 0,01", lotRiskText);
-  lotRiskRow.title = hasLiveEntry
-    ? "Ask/Bid atual até o stop sugerido pelo motor (0,01 lote = US$ 1 por US$ 1 na XM GOLD)"
-    : "Entrada de referência até o stop sugerido pelo motor (sem cotação ao vivo · XM GOLD)";
-  const highlights = node("dl", "");
-  const estimated = fact("R estimado", "T1 " + price(e?.estimated_r_t1) + " · T2 " + price(e?.estimated_r_t2));
-  estimated.title = "Alvo de referência T2 · offset 0";
-  highlights.append(estimated, lotRiskRow);
-  $("costHighlights").replaceChildren(highlights);
-  const ratios = [];
-  if (Number.isFinite(p?.spread_vs_cr_size_pct)) ratios.push(pct(p.spread_vs_cr_size_pct) + " CR");
-  if (Number.isFinite(e?.spread_to_risk_pct)) ratios.push(pct(e.spread_to_risk_pct) + " 1R");
-  const spread = price(p?.spread) + (ratios.length ? " (" + ratios.join(" · ") + ")" : "");
+  $("costFoot").textContent = openVerdict ? "Só spread · 0,01 lote = US$ 1/US$ 1"
+    : "Ref. custo (gate sem R:R mín.) · 0,01 = US$ 1";
+  if (!openVerdict) renderEntryCosts(data);
   const minimum = fact("Mín. vela gatilho", price(p?.trigger_bar_min_spread));
   minimum.title = "Menor spread registrado na vela M15 do gatilho";
-  $("costSpread").replaceChildren(fact("Spread atual", spread));
   $("costs").replaceChildren(
     fact("Bid / Ask", hasQuote ? price(p.bid) + " / " + price(p.ask) : "Aguarda XM Live"),
     fact("Idade da cotação", Number.isFinite(p?.quote_age_s) ? p.quote_age_s + " s" : "—"),
@@ -496,12 +933,45 @@ function decision(linked, openVerdict) {
     $("signal").textContent = title;
     $("reason").textContent = reason;
   };
-  if (!healthData || !dossier) return display("neutral", key ? "Sem dados atuais" : "Sem conexão");
+  if (!healthData || !dossier) {
+    if (!verdictAccessDenied && openLoaded && openVerdicts.length) {
+      const state = dossier ? marketPauseState(dossier) : clockPauseState();
+      const { kind, remaining } = state;
+      const openNote = openVerdicts.length === 1
+        ? "Conferir operação aberta " + openVerdicts[0].verdict_id + " (" + sideLabel(openVerdicts[0].side) + ")"
+        : "Conferir " + openVerdicts.length + " operações abertas no Diário";
+      const parts = [openNote, !dossier ? "Dossiê indisponível" : "Saúde da API indisponível",
+        openTruncated && "Lista de posições abertas parcial (100+)"];
+      if (["closed", "in_pause", "closing_soon", "imminent"].includes(kind)) {
+        const title = kind === "closed" ? "Mercado fechado" : kind === "in_pause" ? "Em pausa diária" : "Pausa 17h NY";
+        const detail = kind === "closed" ? closedMessage(state.refMs ?? dossier?.asof_utc)
+          : kind === "in_pause" ? "Em pausa diária (17h–18h NY)"
+            : "Pausa 17h NY em " + (kind === "imminent" ? "< 1 min" : remaining + " min") + " — encerrar antes da pausa";
+        return display("red", "Posição aberta · " + title, [...parts, detail].filter(Boolean).join(" · "));
+      }
+      return display("amber", "Posição aberta · Sem dossiê", parts.filter(Boolean).join(" · "));
+    }
+    return display("neutral", key ? "Sem dados atuais" : "Sem conexão");
+  }
   const { fimathe: f, management: m, calendar, volume } = dossier;
   const risk = calendar.news_risk.score_1_5;
   const minutes = calendar.next_high_impact?.minutes_until;
   const invalidated = f.state === "invalidated" || f.state_detail.invalidated === true;
   const view = managementView(m);
+  const state = marketPauseState(dossier);
+  const { kind, remaining } = state;
+  if (!openVerdict && !verdictAccessDenied && openLoaded && openVerdicts.length &&
+      ["closed", "in_pause", "closing_soon", "imminent"].includes(kind)) {
+    const title = kind === "closed" ? "Mercado fechado" : kind === "in_pause" ? "Em pausa diária" : "Pausa 17h NY";
+    const operation = openVerdicts.length === 1
+      ? "Conferir operação aberta " + openVerdicts[0].verdict_id + " (" + sideLabel(openVerdicts[0].side) + ")"
+      : "Conferir " + openVerdicts.length + " operações abertas no Diário";
+    const detail = kind === "closed" ? closedMessage(state.refMs ?? dossier.asof_utc)
+      : kind === "in_pause" ? "Em pausa diária (17h–18h NY)"
+        : "Pausa 17h NY em " + (kind === "imminent" ? "< 1 min" : remaining + " min") + " — encerrar antes da pausa";
+    const partial = openTruncated ? " · Lista de posições abertas parcial (100+)" : "";
+    return display("red", "Posição aberta · " + title, operation + " · " + detail + partial);
+  }
   if (!openVerdict) {
     if (invalidated) return display("red", "Gatilho invalidado");
     if (linked?.gate.passed === false) return display("red", "Gate reprovado", "Confira as condições do veredito");
@@ -512,6 +982,11 @@ function decision(linked, openVerdict) {
   const side = f.state.startsWith("buy_") ? "Compra" : f.state.startsWith("sell_") ? "Venda" : "";
   const { stale_sources, warnings } = dossier.data_quality;
   const caution = [
+    !openVerdict && kind === "in_pause" && "Em pausa diária (17h–18h NY)",
+    kind === "reopen_stale" && "Sessão reaberta às 18h NY — atualizar dados",
+    openTruncated && !verdictAccessDenied && "Lista de posições abertas parcial (100+)",
+    openLookupFailed && !verdictAccessDenied && "Posições abertas desatualizadas",
+    awaitingReopenBar() && "Aguardando 1º M15 da reabertura",
     !openVerdict && f.consumed.late_flag === true && "Entrada atrasada",
     (calendar.source?.stale === true || stale_sources.some(s => s.startsWith("calendar."))) && "Calendário desatualizado",
     (healthData.status === "degraded" || stale_sources.some(s => s.startsWith("price."))) && "Preço desatualizado",
@@ -520,20 +995,50 @@ function decision(linked, openVerdict) {
     !openVerdict && volume.volume_regime === "low" && "Volume fraco",
     (risk === 3 || (minutes >= 0 && minutes <= 60)) && "Notícia próxima",
     view.tone === "amber" && (view.reason || view.title),
-    openVerdict && fallback && "Nuvem Fallback",
+    warnings.includes("quote_missing_or_stale") && "Sem cotação",
+    warnings.includes("bar_gaps_m15") && "Lacunas M15",
+    (healthData.market_open === false || kind === "closed") && !(openVerdict && kind === "closed") && "Mercado fechado",
+    fallback && "Nuvem Fallback",
   ].filter(Boolean);
   if (openVerdict) {
+    const pos = positionMetrics(dossier, openVerdict);
+    const id = openVerdict.verdict_id;
+    const mem = observedCrossings.get(id) ?? {};
+    if (!pos.markPreEntry && Number.isFinite(pos.markPrice) && (pos.stopBreached || pos.targetReached)) {
+      const mark = { price: pos.markPrice, timeIso: pos.markTimeIso, estimated: !pos.usedLiveMark };
+      if (pos.stopBreached && (!mem.stop || (mem.stop.estimated && pos.usedLiveMark))) mem.stop = mark;
+      if (pos.targetReached && (!mem.target || (mem.target.estimated && pos.usedLiveMark))) mem.target = { ...mark, label: pos.targetTag };
+      observedCrossings.set(id, mem);
+    }
+    if (!pos.stopBreached && mem.stop)
+      caution.push("Stop observado anteriormente em " + price(mem.stop.price) +
+        (mem.stop.estimated ? " (estimativa M15)" : "") + " — conferir posição");
+    else if (!pos.stopBreached && !pos.targetReached && mem.target)
+      caution.push("Alvo observado anteriormente em " + price(mem.target.price) +
+        (mem.target.estimated ? " (estimativa M15)" : "") + " — conferir posição");
+    if (pos.markPreEntry) caution.push(waitingForMark);
+    if (!pos.stopBreached && pos.targetReached) {
+      const label = pos.targetTag === "Alvo" ? "Alvo" : "Alvo " + pos.targetTag;
+      caution.push(label + " atingido — conferir posição" + estimateNote(pos));
+    }
     const critical = [
+      pos.stopBreached && "Stop registrado ultrapassado — conferir posição" + estimateNote(pos),
       invalidated && "Gatilho invalidado",
       risk >= 4 && "Alto risco de notícia (" + risk + " de 5)",
       view.tone === "red" && (view.reason || view.title),
     ].filter(Boolean);
-    const { verdict_id, side, target, target_label, stop } = openVerdict;
-    const entry = registeredEntry(openVerdict);
+    if (kind === "closed") critical.push("Mercado fechado — conferir posição aberta");
+    else if (kind === "in_pause") critical.push("Em pausa diária (17h–18h NY) — conferir posição aberta");
+    else if (kind === "closing_soon" || kind === "imminent") {
+      const time = kind === "imminent" ? "< 1 min" : remaining + " min";
+      critical.push("Pausa 17h NY em " + time + " — encerrar antes da pausa");
+    } else if (kind === "prep_close") caution.push("Pausa 17h NY em " + remaining + " min — preparar encerramento");
+    const { verdict_id } = openVerdict;
+    const { side, target, stop, entry } = pos;
     const facts = [
       known(verdict_id) && verdict_id,
       Number.isFinite(entry) && "Entrada " + price(entry),
-      Number.isFinite(target) && (known(target_label) ? target_label : "Alvo") + " " + price(target),
+      Number.isFinite(target) && pos.targetTag + " " + price(target),
       Number.isFinite(stop) && "Stop " + price(stop),
     ].filter(Boolean);
     const tone = critical.length ? "red" : caution.length ? "amber" : "green";
@@ -564,36 +1069,51 @@ function duration(minutes) {
 }
 
 let eventStart;
-const nyWeek = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/New_York", weekday: "short", hour: "2-digit", hour12: false,
-});
-
 function closedMessage(asof) {
-  const timestamp = Date.parse(asof);
+  const timestamp = typeof asof === "number" ? asof : Date.parse(asof);
   if (!Number.isFinite(timestamp)) return "Mercado fechado";
-  const parts = Object.fromEntries(nyWeek.formatToParts(timestamp).map(p => [p.type, p.value]));
-  const weekend = ["Sat", "Sun"].includes(parts.weekday) || (parts.weekday === "Fri" && Number(parts.hour) % 24 >= 17);
+  const weekend = isNyWeekendClosed(timestamp);
   return weekend ? "Mercado fechado · reabre dom 18h NY" : ["Mercado fechado · reabertura não", "confirmada"].join(" ");
 }
 
+function awaitingReopenBar() {
+  if (healthData?.market_open !== true || !dossier) return false;
+  const nowMs = currentClockMs();
+  if (dossier.price?.last_bar_close_utc === "missing") return true;
+  const lastCloseMs = Date.parse(dossier.price?.last_bar_close_utc);
+  if (!Number.isFinite(lastCloseMs)) return false;
+  const asofMs = Date.parse(dossier.asof_utc);
+  const refMs = !Number.isFinite(Date.parse(dossier.session?.next_daily_pause_utc)) &&
+    Number.isFinite(asofMs) && Math.abs(nowMs - asofMs) > 2 * 86400000 ? asofMs : nowMs;
+  return isNyMarketOpen(refMs) && lastCloseMs < latestReopenMs(refMs) + 15 * 60000;
+}
+
+let previousRemaining, previousKind;
 function countdown() {
-  const minutes = dossier?.management.next_event_minutes;
-  const initial = Number.isFinite(minutes) ? minutes : dossier?.calendar.next_high_impact?.minutes_until;
-  const elapsed = Math.floor((Date.now() - eventStart) / 60000);
-  const pause = dossier?.session.ny_daily_pause_in_minutes;
-  const remaining = Number.isFinite(pause) ? pause - elapsed : NaN;
-  const session = dossier?.session.liquidity_session;
-  const closed = session === "market_closed";
+  const minutes = dossier?.calendar.next_high_impact?.minutes_until;
+  const initial = Number.isFinite(minutes) ? minutes : dossier?.management.next_event_minutes;
+  const elapsed = Math.floor((currentClockMs() - eventStart) / 60000);
+  const { kind, remaining, refMs } = marketPauseState(dossier);
   const previousTone = $("opSession").className;
-  sessionStep(session, remaining);
-  if ($("opSession").className !== previousTone) renderProgress(dossier);
-  $("pause").textContent = closed ? closedMessage(dossier?.asof_utc)
-    : !Number.isFinite(remaining) ? "—" : remaining <= 0 ? "Em pausa diária · reabre às 18h NY"
+  const previousText = $("opSession").textContent;
+  const openVerdict = findOpenVerdict();
+  sessionStep(dossier, openVerdict);
+  const changed = $("opSession").className !== previousTone || $("opSession").textContent !== previousText;
+  if (changed) renderProgress(dossier, openVerdict);
+  if (!recording && (changed || kind !== previousKind || !Object.is(previousRemaining, remaining))) {
+    decision(linkedVerdict(), openVerdict);
+  }
+  previousRemaining = remaining;
+  previousKind = kind;
+  $("pause").textContent = kind === "closed" ? closedMessage(refMs ?? dossier?.asof_utc)
+    : kind === "unknown" ? "—" : kind === "in_pause" ? "Em pausa diária · reabre às 18h NY"
+    : kind === "reopen_stale" ? "Sessão reaberta às 18h NY · atualizar dados"
+    : kind === "imminent" ? "Pausa às 17:00 NY · < 1 min"
     : "Pausa às 17:00 NY · " + duration(remaining);
-  $("pause").className = !closed && remaining <= 60 ? "gold" : "";
+  $("pause").className = ["closed", "unknown", "open"].includes(kind) ? "" : "gold";
   $("countdown").textContent = Number.isFinite(initial) ? duration(initial - elapsed) : "";
 }
-setInterval(() => { countdown(); renderSourceAge(); }, 5000);
+setInterval(() => { if (!recording) countdown(); renderSourceAge(); }, 5000);
 
 function svg(tag, tone, attrs) {
   const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -652,42 +1172,88 @@ function sparkline(points) {
     svg("path", "", { d: path.join(" ") }));
 }
 
-function ruler(data) {
-  const el = $("ruler");
+function ruler(data, openVerdict, hits, pos = positionMetrics(data, openVerdict)) {
+  const el = $("ruler"), m = data?.management;
   el.replaceChildren();
-  if (!data?.management.active) return;
-  const f = data.fimathe, close = data.price.last_close_m15;
+  el.removeAttribute("aria-label");
+  $("distances").textContent = m ? "A régua aparece com o gatilho M15." : "";
+  if (!data || (!m?.active && !openVerdict)) return;
+  const f = data.fimathe, p = data.price;
   const trigger = f.trigger?.bar?.c;
-  const entry = Number.isFinite(trigger) ? trigger : f.reference_entry?.price;
-  const prices = [f.stop_suggestion.price, entry,
-    ...["T1", "T2"].map(label => f.targets.find(t => t.label === label)?.price)];
-  const sign = f.side_resolved === "sell" ? -1 : 1;
-  if (![...prices, close].every(Number.isFinite) ||
+  const entry = pos?.entry ?? (Number.isFinite(trigger) ? trigger : f.reference_entry?.price);
+  const stop = pos?.stop ?? f.stop_suggestion.price;
+  const sign = pos?.dir ?? (f.side_resolved === "sell" ? -1 : 1);
+  const usedLiveMark = pos?.usedLiveMark;
+  const close = pos ? pos.markPrice : p.last_close_m15;
+  const targets = [];
+  function addTarget(label, price, registered) {
+    if (!Number.isFinite(price) || sign * (price - entry) <= 0) return;
+    const i = targets.findIndex(t => samePrice(t.price, price));
+    if (i < 0) targets.push({ label, price, registered });
+    else if (registered) targets[i] = { label, price, registered };
+  }
+  const base = openVerdict ? "Base: entrada registrada (" + (usedLiveMark ? "saída atual" : "fech. M15") + ")"
+    : "Plano M15 (último fech.)";
+  $("distances").textContent = base + ["T1", "T2"].map((label, i) => {
+    const planTarget = f.targets.find(t => t.label === label)?.price;
+    const registered = pos?.targetTag === label && Number.isFinite(pos.target);
+    const target = registered ? pos.target : planTarget;
+    if (!Number.isFinite(target)) return "";
+    addTarget(label, target, registered);
+    const distance = pos ? sign * (target - close) : m[i ? "distance_to_t2_usd" : "distance_to_t1_usd"];
+    const touched = hits[i] ? " (tocado)" : "";
+    if (registered && !samePrice(target, planTarget)) {
+      return " · Alvo reg. " + label + " " + price(target) + " · plano " + label + " " + price(planTarget) + touched;
+    }
+    return " · " + label + " " + price(distance) + touched + (registered ? " (alvo)" : "");
+  }).join("");
+  if (openVerdict && pos?.targetTag === "Alvo" && Number.isFinite(pos.target)) {
+    $("distances").textContent += " · Alvo reg. " + price(pos.target);
+    addTarget("Alvo", pos.target, true);
+  }
+  targets.sort((a, b) => sign * (a.price - b.price));
+  const prices = [stop, entry, ...targets.map(t => t.price)];
+  if (!targets.length || ![...prices, close].every(Number.isFinite) ||
       prices.some((p, i) => i && sign * (p - prices[i - 1]) <= 0)) {
-    $("distances").textContent = "Sem níveis válidos para posicionar o fechamento na régua.";
+    $("distances").textContent += " · Régua indisponível.";
     return;
   }
   // Intervalos iguais para manter os rótulos legíveis, interpolação de preço em cada trecho.
-  const labels = ["Stop", "Entrada", "T1", "T2"];
-  el.setAttribute("aria-label", labels.map((label, i) => label + " " + price(prices[i])).join(", ") +
-    ", fechamento " + price(close));
+  const levels = ["Stop", "Entrada", ...targets.map(t => t.label)];
+  el.setAttribute("aria-label", levels.map((label, i) => label + " " + price(prices[i])).join(", ") +
+    (usedLiveMark ? ", saída atual " : ", fechamento ") + price(close));
   el.append(rect("", 20, 180, 4, 10));
+  const spacing = 180 / (prices.length - 1);
   let x = 20;
   prices.forEach((p, i) => {
-    const cx = 20 + 60 * i;
-    if (i) x += 60 * clamp((close - prices[i - 1]) / (p - prices[i - 1]));
+    const cx = 20 + spacing * i;
+    if (i) x += spacing * clamp((close - prices[i - 1]) / (p - prices[i - 1]));
     const text = svg("text", "", { x: cx, y: 36 });
-    text.textContent = labels[i];
-    el.append(svg("circle", ["negative", "weak", "positive", "positive"][i], { cx, cy: 12, r: 4 }), text);
+    text.textContent = levels[i];
+    el.append(svg("circle", i === 0 ? "negative" : i === 1 ? "weak" : "positive", { cx, cy: 12, r: 4 }), text);
   });
   el.append(svg("circle", "marker", { cx: x, cy: 12, r: 7 }));
+}
+
+function newsReasonLabel(reason) {
+  if (!known(reason) || /^no matching /i.test(reason)) return "";
+  if (reason === "calendar snapshot unavailable at asof") return "Calendário indisponível neste instante";
+  if (reason === "calendar source is stale") return "Fonte do calendário desatualizada";
+  const match = /^(High|Medium) ([A-Z]{3}) (within|ahead in|behind in) /.exec(reason);
+  if (!match) return reason;
+  const impact = match[1] === "High" ? "alto" : "médio";
+  const timing = { within: "na janela de risco", "ahead in": "próximo", "behind in": "recente" };
+  return match[2] + " · evento de impacto " + impact + " " + timing[match[3]];
 }
 
 function cards(data) {
   const v = data?.volume;
   const a = data?.flow.adx;
   const vol = data?.volatility;
-  const m = data?.management;
+  const f = data?.fimathe;
+  const triggerClose = triggerCloseIso(f);
+  $("bodySource").textContent = f?.trigger?.occurred === true && triggerClose
+    ? "Vela do gatilho M15 · " + brt(triggerClose) : "Última vela M15";
   $("session").textContent = sessions[data?.session.liquidity_session] ?? "Sessão —";
   $("rvol").textContent = multiple(v?.rvol_20);
   $("volumeRegime").textContent = volumes[v?.volume_regime] ?? "";
@@ -705,17 +1271,44 @@ function cards(data) {
     rect(i < risk ? { green: "positive", amber: "gold", red: "negative" }[tone] : "", i * 41, 36, 10)));
   $("score").textContent = show(risk) + " / 5";
   $("riskLabel").textContent = { neutral: "Sem dados", red: "Alto", amber: "Moderado", green: "Baixo" }[tone];
-  $("event").textContent = show(data?.calendar.next_high_impact?.title);
-  eventStart = Date.now();
+  const newsReasons = data?.calendar.news_risk.reasons;
+  const reasons = Array.isArray(newsReasons) ? newsReasons.map(newsReasonLabel).filter(Boolean) : [];
+  if (risk === "missing") reasons.unshift("Calendário indisponível neste instante");
+  $("riskReason").textContent = [...new Set(reasons)].join(" · ");
+  const title = data?.calendar.next_high_impact?.title;
+  $("event").textContent = known(title) ? "Próximo USD: " + title : "—";
+  eventStart = currentClockMs();
   countdown();
+  renderPermanence(data, findOpenVerdict());
+}
+
+function renderPermanence(data, openVerdict) {
+  const m = data?.management;
   const view = managementView(m);
-  $("management").textContent = m?.active ? view.title : m ? "Sem gatilho ativo" : "—";
-  $("management").dataset.tone = m?.active ? view.tone : "neutral";
+  const pos = openVerdict ? positionMetrics(data, openVerdict) : undefined;
+  const invalid = data?.fimathe?.state === "invalidated" || data?.fimathe?.state_detail?.invalidated === true;
+  if (pos?.stopBreached) {
+    $("management").textContent = "Stop ultrapassado · Conferir" + estimateNote(pos);
+    $("management").dataset.tone = "red";
+  } else if (invalid && openVerdict) {
+    $("management").textContent = "Plano invalidado · Conferir posição";
+    $("management").dataset.tone = "red";
+  } else if (pos?.targetReached && view.tone !== "red") {
+    $("management").textContent = "Alvo " + pos.targetTag + " atingido · Conferir" + estimateNote(pos);
+    $("management").dataset.tone = "amber";
+  } else {
+    $("management").textContent = m?.active ? view.title : m ? "Sem gatilho ativo" : "—";
+    $("management").dataset.tone = m?.active ? view.tone : "neutral";
+  }
   $("reasons").replaceChildren(...(m?.active ? view.alerts : []).map(({ code, severity }) =>
     node("span", reasons[code] ?? code, "badge " + ({ high: "negative", caution: "gold", info: "muted" }[severity] ?? ""))));
-  $("distances").textContent = m?.active ? "Distância (USD) · T1 " + price(m.distance_to_t1_usd) + " · T2 " + price(m.distance_to_t2_usd)
-    : m ? "A régua aparece com o gatilho M15." : "";
-  ruler(data);
+  const events = Array.isArray(data?.fimathe?.state_detail?.events) ? data.fimathe.state_detail.events : [];
+  const hits = ["tp1_reached", "tp2_reached"].map(type => events.find(ev => ev.type === type));
+  hits.forEach((hit, i) => {
+    if (hit) $("reasons").append(tipBadge("T" + (i + 1) + " tocado · " + brt(hit.time_utc), "positive",
+      "Toque observado nas velas M15 do plano (não confirma fechamento manual)"));
+  });
+  ruler(data, openVerdict, hits, pos);
 }
 
 function atrOptions(vol) {
@@ -742,7 +1335,7 @@ function clearChart(error) {
 function drawBars({ data, points }) {
   setBars(data, undefined, points);
   chartLoaded = true;
-  setLevels(dossier.fimathe, dossier.flow.vwap.value, registeredEntry(findOpenVerdict()));
+  setLevels(dossier.fimathe, dossier.flow.vwap.value, registeredLevels(dossier, findOpenVerdict()));
   if (tf === "M15") sparkline(points);
 }
 
@@ -781,7 +1374,7 @@ const warningLabels = {
   gap_through_zn: "Gap pulou a zona neutra (ZN)",
   returned_inside_zn_after_trigger: "Preço voltou para dentro da ZN após o gatilho",
   late_atr: "Entrada atrasada pela métrica auxiliar de ATR",
-  low_relative_volume_on_breakout: "Volume relativo baixo no rompimento",
+  low_relative_volume_on_breakout: "Volume relativo baixo no último M15",
   compressed_volatility_session: "Sessão com volatilidade comprimida",
   opening_channel_incomplete: "Canal de abertura incompleto",
   plan_source_unpinned: "Plano ativo sem fonte de preço fixada",
@@ -869,12 +1462,13 @@ function channelGuidance(data) {
     untouched ? "Sem toques recentes no topo e piso" : tested ? "Bordas respeitadas" : `Teto e piso (últimos ${days}d)`));
 
   const confirms = f.last_close_vs_50?.confirms_side;
-  const position = f.last_close_vs_50?.position;
+  const side50 = f.last_close_vs_50?.side ?? f.last_close_vs_50?.position;
+  const atLine = ["at", "at_50"].includes(side50);
   metrics.append(channelMetric("Linha de 50%",
-    confirms === true ? tipBadge("✓ A favor", "positive") : confirms === false ? tipBadge("! Contra", "gold") : null,
+    atLine ? tipBadge("Na linha", "muted") : confirms === true ? tipBadge("✓ A favor", "positive") : confirms === false ? tipBadge("! Contra", "gold") : null,
     Number.isFinite(f.slice_50) ? price(f.slice_50) : "—",
-    position === "above_50" ? "Fechamento acima" : position === "below_50" ? "Fechamento abaixo"
-      : position === "at_50" ? "Fechamento em cima" : ""));
+    ["above", "above_50"].includes(side50) ? "Fechamento acima" : ["below", "below_50"].includes(side50) ? "Fechamento abaixo"
+      : atLine ? "Fechamento na linha" : ""));
 
   const warnings = data.data_quality?.warnings ?? [], spreadPct = data.price?.spread_vs_cr_size_pct;
   const spread = warnings.includes("spread_warn") || (Number.isFinite(spreadPct) && spreadPct > 15)
@@ -887,12 +1481,12 @@ function channelGuidance(data) {
   for (const [code, label] of [
     ["gap_through_zn", "Gap pulou a ZN"],
     ["compressed_volatility_session", "Sessão comprimida"],
-    ["low_relative_volume_on_breakout", "Volume fraco no rompimento"],
+    ["low_relative_volume_on_breakout", "Volume fraco no último M15"],
   ]) {
     if (warnings.includes(code)) extraAlerts.push(label);
   }
 
-  const priority = (sizeAlert && "CR " + atr) || spread || (confirms === false && "Contra a linha de 50%")
+  const priority = (sizeAlert && "CR " + atr) || spread || (!atLine && confirms === false && "Contra a linha de 50%")
     || risk || against || (untouched && "Conferir bordas") || extraAlerts[0];
   summary.hidden = false;
   summary.className = "badge " + (priority ? "gold" : isFallback || !hasRatio ? "muted" : "positive");
@@ -961,8 +1555,12 @@ function renderManualPreview() {
   preview.append(grid, badges);
   const f = dossier?.fimathe, cr = f?.cr, currentStop = f?.stop_suggestion?.price;
   if (cr?.checks?.high_gt_low && Math.abs(low - cr.cr_low) < 1e-6 && Math.abs(high - cr.cr_high) < 1e-6
-    && side === f.side_resolved && Number.isFinite(currentStop) && Math.abs(currentStop - stop) >= 0.01 - 1e-9) {
-    preview.append(node("small", `Stop vigente no gráfico: ${price(currentStop)} (spread congelado no gatilho).`, "channel-tip-note"));
+    && side === f.side_resolved && Number.isFinite(currentStop) && !samePrice(currentStop, stop)) {
+    const rule = f.stop_suggestion?.buffer_rule;
+    const bufferLabel = rule?.startsWith("trigger_bar_spread") ? "spread congelado no gatilho"
+      : rule?.startsWith("spread") ? "spread da cotação"
+      : rule?.startsWith("buffer_fallback") ? "buffer fallback (US$ 0,01)" : rule || "buffer alternativo do motor";
+    preview.append(node("small", `Stop vigente no gráfico: ${price(currentStop)} (${bufferLabel}).`, "channel-tip-note"));
   }
 }
 
@@ -977,6 +1575,8 @@ function renderDossier({ data, label, params, plan, emptyMessage } = {}) {
   const direction = sideLabel(f?.side_resolved);
   $("plan").textContent = cr?.checks.high_gt_low
     ? `${label} · ${direction} · ${price(cr.cr_low)} – ${price(cr.cr_high)}` : show(label);
+  if (healthData?.price_source && data?.price_source && data.price_source !== healthData.price_source)
+    $("plan").textContent += " · fonte do plano: " + data.price_source;
   $("plan").title = show(f?.marking.plan_id);
   $("dossierError").textContent = "";
   $("close").textContent = price(data?.price.last_close_m15);
@@ -1054,14 +1654,57 @@ function loadDossier() {
 }
 
 // Sem correspondência exata, somente fatos do motor. Os limites seguem config/gate.yaml v2.
+function linkedVerdict() {
+  return verdictAccessDenied ? undefined : recent.find(v => v.dossier_id === dossier?.dossier_id &&
+    v.gate.version === "gate.fimathe.v2" && !superseded(v));
+}
+
 function checks() {
   const f = dossier?.fimathe;
-  const linked = verdictAccessDenied ? undefined : recent.find(v => v.dossier_id === dossier?.dossier_id &&
-    v.gate.version === "gate.fimathe.v2" && !v.superseded_by.length &&
-    !verdicts.some(row => row.verdict_id === v.verdict_id && row.superseded_by.length));
+  const linked = linkedVerdict();
   const openVerdict = findOpenVerdict();
+  const openTrade = id => {
+    $("verdicts").open = true;
+    openDetail(id);
+  };
+  $("openActiveTrade").hidden = !openVerdict;
+  $("openActiveTrade").onclick = openVerdict ? () => openTrade(openVerdict.verdict_id) : null;
+  const otherOpen = !verdictAccessDenied && openLoaded ? openVerdicts.filter(v =>
+    v.verdict_id !== openVerdict?.verdict_id && isOpenExecution(v)) : [];
+  $("orphanOpen").hidden = verdictAccessDenied || !openLoaded || (!otherOpen.length && !openTruncated);
+  $("orphanOpen").replaceChildren(...otherOpen.map(v => {
+    const samePlan = openVerdict && v.plan_id === openVerdict.plan_id;
+    const title = samePlan ? "Outra posição aberta neste plano" : "Operação aberta fora deste plano";
+    const plan = samePlan ? "" : known(v.plan_id) ? " · plano " + v.plan_id : " · sem plano / manual";
+    const button = node("button", title + " · " + v.verdict_id + " (" + sideLabel(v.side) + plan + ")", "link-chip");
+    button.type = "button";
+    if (samePlan) {
+      const group = node("div", "", "position-links");
+      button.textContent += " — acompanhar";
+      button.onclick = () => { selectedOpenId = v.verdict_id; checks(); };
+      const journal = node("button", "Diário", "link-chip");
+      journal.type = "button";
+      journal.onclick = () => openTrade(v.verdict_id);
+      group.append(button, journal);
+      return group;
+    }
+    button.onclick = () => openTrade(v.verdict_id);
+    return button;
+  }));
+  if (openTruncated && !verdictAccessDenied)
+    $("orphanOpen").prepend(node("small", "Lista de abertas limitada a 100 — confira o Diário", "gold"));
+  if (dossier) {
+    decisionContext(dossier, openVerdict);
+    if (!recording && dossier) countdown();
+    renderPermanence(dossier, openVerdict);
+  } else if (!verdictAccessDenied && openLoaded && openVerdicts.length) {
+    sessionStep(undefined, openVerdict);
+    renderProgress(undefined, openVerdict);
+  }
   $("opJournalNote").textContent = journalNote(linked, openVerdict);
-  if (chartLoaded && dossier) setLevels(dossier.fimathe, dossier.flow.vwap.value, registeredEntry(openVerdict));
+  if (chartLoaded && dossier) setLevels(dossier.fimathe, dossier.flow.vwap.value, registeredLevels(dossier, openVerdict));
+  if (verdicts.length) renderVerdictRows();
+  syncSelectedDetail();
   decision(linked, openVerdict);
   const conditions = gateConditions(f, linked?.answers, linked?.side ?? f?.side_resolved);
   renderConditions(conditions, linked);
@@ -1094,35 +1737,51 @@ function renderConditions(conditions, linked) {
   }));
 }
 
-function renderList(id, items, empty, describe) {
+function renderList(id, items, empty, describe, warning) {
   $(id).replaceChildren(...items.map(item => {
     const [title, subtitle] = describe(item);
     const li = node("li", title);
     li.append(node("small", subtitle));
     return li;
   }));
-  if (!items.length) $(id).append(node("li", empty, "muted"));
+  if (warning) $(id).prepend(node("li", warning, "gold"));
+  else if (!items.length) $(id).append(node("li", empty, "muted"));
+}
+
+function weekRange(week) {
+  const [year, number] = week.split("-W").map(Number);
+  const jan4 = new Date(Date.UTC(year, 0, 4));
+  const monday = jan4.getTime() + ((number - 1) * 7 - (jan4.getUTCDay() + 6) % 7) * 86400000;
+  const day = offset => new Date(monday + offset * 86400000).toLocaleDateString("pt-BR",
+    { day: "2-digit", month: "2-digit", timeZone: "UTC" });
+  return day(0) + "–" + day(6) + " UTC";
 }
 
 function weekly(data) {
   $("download").disabled = !data;
   $("period").textContent = data ? " · " + data.week : "";
   $("reportError").textContent = "";
-  $("week").textContent = data ? `${data.week} · Horizonte ${data.horizon_h} h · ${data.totals.verdicts} vereditos` : "—";
+  $("week").textContent = data ? `${data.week} · ${weekRange(data.week)} · Horizonte ${data.horizon_h} h · ${data.totals.verdicts} vereditos` : "—";
+  if (data) $("week").textContent += " · enter " + show(data.totals.enter) + " · wait_retest " +
+    show(data.totals.wait_retest) + " · pass " + show(data.totals.pass);
+  if (data?.excluded) $("week").textContent += " · pendentes " + show(data.excluded.pending) +
+    " · indisponíveis " + show(data.excluded.unavailable);
   $("buckets").replaceChildren();
   $("pairSummary").replaceChildren();
   const paired = data?.manual_vs_mechanical, opp = data?.opportunity_summary;
   if (paired && opp) {
-    $("pairSummary").append(node("strong", opp.n_opportunities + " oportunidades · média "
+    $("pairSummary").append(node("strong", "Simulação mecânica · " + opp.n_opportunities + " oportunidades · média "
       + price(opp.avg_r_per_opportunity) + " R (pass/espera = 0 R) · " + opp.status));
     for (const [label, group] of Object.entries({ Total: paired, ...paired.by_target_label })) {
-      $("pairSummary").append(node("small", label + " · " + group.n_paired + "/" + group.n_executed
+      $("pairSummary").append(node("small", "Executadas · " + label + " · " + group.n_paired + "/" + group.n_executed
         + " pares · manual " + price(group.avg_manual_r) + " R · mecânico " + price(group.avg_mechanical_r_paired)
         + " R · diferença " + price(group.avg_delta_r) + " R · " + group.status));
     }
   }
   if (!data) return;
+  for (const warning of data.warnings ?? []) $("pairSummary").append(node("small", warning, "gold"));
   const groups = [
+    ...(data.enter_all ? [["enter", data.enter_all]] : []),
     ...data.enter_by_probability.map(group => [group.bucket, group]),
     ...Object.entries(data.enter_by_target_label),
     ["pass + wait_retest", data.passes],
@@ -1135,8 +1794,13 @@ function weekly(data) {
     ...Object.entries(data.enter_by_volatility_regime).map(([k, g]) => ["Volatilidade · " + volatility[k], g]),
   ];
   for (const [name, g] of groups) {
-    $("buckets").append(row(name, g.n, rate(g.green_rate), rate(g.green_t2_rate), price(g.avg_r),
-      g.status === "inconclusive" ? "Inconclusiva" : "OK"));
+    const sample = (key, value) => rate(value) + (known(g[key]) && g[key] !== g.n ? " · " + key + "=" + g[key] : "");
+    const inconclusive = ["T1", "T2"].filter(t => g["status_" + t.toLowerCase()] === "inconclusive");
+    const status = g.status === "inconclusive" ? "Inconclusiva" : "OK";
+    const label = inconclusive.length ? status + " (" + inconclusive.join("/") + " inconcl.)" : status;
+    const tr = row(name, g.n, sample("n_t1", g.green_rate), sample("n_t2", g.green_t2_rate), price(g.avg_r), label);
+    tr.children[5].title = "n=" + show(g.n) + " · n_t1=" + show(g.n_t1) + " · n_t2=" + show(g.n_t2);
+    $("buckets").append(tr);
   }
 }
 
@@ -1154,29 +1818,51 @@ $("download").onclick = async () => {
   }
 };
 
-function renderVerdicts(data) {
-  verdicts = data.verdicts;
-  if ($("filter").value === "all") {
-    recent = verdicts;
-    verdictLookupFailed = false;
-  } else {
-    recent = recent.map(old => old.superseded_by.length ? old :
-      verdicts.find(v => v.verdict_id === old.verdict_id) ?? old);
-  }
-  $("verdictError").textContent = "";
-  $("history").textContent = `${verdicts.length} na lista`;
-  $("rows").replaceChildren(...verdicts.map(v => {
+function isStaleOpenRow(v) {
+  return openLoaded && !openTruncated && isOpenExecution(v) &&
+    !openVerdicts.some(o => o.verdict_id === v.verdict_id);
+}
+
+function renderVerdictRows() {
+  const rows = verdicts.map(canonicalVerdict);
+  let hasStale = false;
+  $("rows").replaceChildren(...rows.map(v => {
     const link = node("button", v.verdict_id, "link");
     link.onclick = () => openDetail(v.verdict_id);
-    return row(link, brt(v.created_at), v.side, v.action, rate(v.answers.action.p),
-      v.superseded_by.length ? "Substituído" : v.gate.passed ? "Aprovado" : "Reprovado", price(v.manual_result_r));
+    const stale = isStaleOpenRow(v);
+    if (stale) hasStale = true;
+    const action = v.action !== "enter" ? v.action : superseded(v) ? "enter · subst."
+      : !v.executed ? "enter · pendente" : known(v.closed_at) || known(v.close_price) || known(v.manual_result_r)
+        ? "enter · fechada" : stale ? "enter · atualizando…" : "enter · aberta";
+    return row(link, brt(v.created_at), v.side, action, rate(v.answers.action.p),
+      superseded(v) ? "Substituído" : v.gate.passed ? "Aprovado" : "Reprovado", price(v.manual_result_r));
   }));
-  if (!verdicts.length) {
+  if (!rows.length) {
     const empty = row("Nenhum veredito nesta seleção.");
     empty.firstChild.colSpan = 7;
     $("rows").append(empty);
   }
+  if (hasStale && !verdictRowsRetried) {
+    verdictRowsRetried = true;
+    return loadVerdicts(false);
+  }
+}
+
+function renderVerdicts(data, seq, retry = true) {
+  if (retry) verdictRowsRetried = false;
+  verdicts = reconcilePartial(data.verdicts, seq, retry);
+  if ($("filter").value === "all") {
+    recent = verdicts.filter(v => !isStaleOpenRow(v));
+    verdictLookupFailed = false;
+  } else {
+    recent = recent.map(old => old.superseded_by.length ? old :
+      verdicts.find(v => v.verdict_id === old.verdict_id) ?? old).filter(v => !isStaleOpenRow(v));
+  }
+  $("verdictError").textContent = "";
+  $("history").textContent = `${verdicts.length} na lista`;
+  const pendingRetry = renderVerdictRows();
   checks();
+  return pendingRetry;
 }
 
 function verdictFailure() {
@@ -1186,16 +1872,34 @@ function verdictFailure() {
 }
 
 function loadRecentVerdicts() {
+  const seq = ++verdictSeq;
   return load("recent", () => api("verdicts?limit=20&order=desc"),
-    data => { recent = data.verdicts; verdictLookupFailed = false; checks(); }, verdictFailure);
+    data => {
+      recent = reconcilePartial(data.verdicts, seq).filter(v => !isStaleOpenRow(v));
+      verdictLookupFailed = false;
+      checks();
+    }, verdictFailure);
 }
 
-function loadVerdicts() {
+function loadOpenVerdicts(retry = true) {
+  if (verdictAccessDenied) return;
+  const seq = ++verdictSeq;
+  return load("openVerdicts", () => api("verdicts?open_only=true&limit=101&order=desc"),
+    data => {
+      const { stale, staleConflict, needsOpenRefresh } = reconcileVerdicts(data.verdicts, { fromOpenQuery: true, seq });
+      checks();
+      if ((stale || staleConflict || needsOpenRefresh) && retry) return loadOpenVerdicts(false);
+    },
+    () => { openLookupFailed = true; checks(); });
+}
+
+function loadVerdicts(retry = true) {
   if (verdictAccessDenied) return;
   const filter = $("filter").value;
   if (filter === "all") requests.delete("recent");
   const query = filter === "all" ? "" : "&action=" + encodeURIComponent(filter);
-  return load("verdicts", () => api("verdicts?limit=20&order=desc" + query), renderVerdicts, error => {
+  const seq = ++verdictSeq;
+  return load("verdicts", () => api("verdicts?limit=20&order=desc" + query), data => renderVerdicts(data, seq, retry), error => {
     verdicts = [];
     requests.delete("recent");
     verdictFailure();
@@ -1212,6 +1916,36 @@ function valueOf(v, name) {
   return name === "closed_at" ? localInput(v[name]) : String(v[name]);
 }
 
+function updateResultPreview() {
+  const preview = $("resultPreview");
+  preview.textContent = "";
+  preview.className = "";
+  if (!selected) return;
+  const fill = field("result", "fill_price");
+  const exit = field("result", "close_price");
+  const fillPrice = fill.value !== "" && Number.isFinite(fill.valueAsNumber) ? fill.valueAsNumber : selected.fill_price;
+  const entry = Number.isFinite(fillPrice) ? fillPrice : selected.entry;
+  const stop = Number.isFinite(selected.stop) ? selected.stop : undefined;
+  const close = exit.value !== "" && Number.isFinite(exit.valueAsNumber) ? exit.valueAsNumber : undefined;
+  const dir = selected.side === "buy" ? 1 : selected.side === "sell" ? -1 : 0;
+  if (!dir || !Number.isFinite(entry) || !Number.isFinite(stop) || !Number.isFinite(close)) return;
+  const risk = dir * (entry - stop);
+  if (risk <= 0) return;
+  const clean = v => Math.abs(v) < 0.005 ? 0 : v;
+  const usd = clean(dir * (close - entry));
+  const r = clean(usd / risk);
+  const signedR = (r > 0 ? "+" : r < 0 ? "-" : "") + price(Math.abs(r)) + "R";
+  const signedUsd = (usd > 0 ? "+US$ " : usd < 0 ? "-US$ " : "US$ ") + price(Math.abs(usd));
+  preview.textContent = "R calculado pela saída: " + signedR + " (" + signedUsd + " em 0,01 lote)";
+  preview.textContent += Number.isFinite(fillPrice) ? " · base: entrada real" : " · base: entrada de referência";
+  const manualR = field("result", "manual_result_r");
+  if (manualR.value !== "" && Number.isFinite(manualR.valueAsNumber) && Math.abs(manualR.valueAsNumber - r) >= 0.1 - 1e-12)
+    preview.textContent += " · difere do R manual";
+  preview.className = r > 0 ? "positive" : r < 0 ? "negative" : "";
+}
+
+$("result").oninput = updateResultPreview;
+
 function showDetail(v) {
   selected = v;
   $("detail").hidden = false;
@@ -1224,39 +1958,103 @@ function showDetail(v) {
     input.value = valueOf(v, name);
     input.dataset.initial = input.value;
   }
-  $("resultStatus").textContent = "";
+  updateResultPreview();
+  const locked = superseded(v);
+  $("correctOpen").hidden = !canWrite() || locked;
+  $("correctForm").hidden = true;
+  $("correctForm").reset();
+  syncCorrectFill();
+  $("correctExecWrap").hidden = v.action !== "enter";
+  $("result").inert = locked;
+  $("result").querySelector("button").disabled = locked;
+  $("resultStatus").textContent = locked ? "Veredito substituído por " + supersededList(v).join(", ") + " — edição desativada." : "";
 }
 
 function closeDetail() {
   requests.delete("detail");
   $("detail").hidden = true;
+  $("correctOpen").hidden = $("correctForm").hidden = true;
+  $("correctForm").reset();
+  syncCorrectFill();
   selected = undefined;
+  updateResultPreview();
 }
 
-function openDetail(id) {
+function openDetail(id, retry = true) {
   closeDetail();
   $("verdictError").textContent = "Carregando detalhe…";
-  load("detail", () => api("verdicts/" + encodeURIComponent(id)), v => {
+  const seq = ++verdictSeq;
+  return load("detail", () => api("verdicts/" + encodeURIComponent(id)), v => {
     $("verdictError").textContent = "";
-    showDetail(v);
+    const prev = verdictCache.get(id);
+    const contradicted = (closedVerdictIds.has(id) && !isIrreversiblyClosed(v)) ||
+      (supersededVerdicts.has(id) && !v.superseded_by?.length) || Boolean(prev && seq < prev.seq);
+    const [display] = reconcilePartial([v], seq);
+    checks();
+    if (retry && (seq < verdictMutationSeq || contradicted)) return openDetail(id, false);
+    showDetail(display);
+    if (contradicted) $("resultStatus").textContent += " Detalhe desatualizado — recarregue o Diário.";
     $("detail").scrollIntoView({ block: "nearest" });
   }, error => { $("verdictError").textContent = error; });
+}
+
+function syncSelectedDetail() {
+  if (!selected || $("detail").hidden) return;
+  const canon = canonicalVerdict(selected);
+  if (JSON.stringify(canon) === JSON.stringify(selected)) return;
+  const prevFill = selected.fill_price;
+  selected = canon;
+  $("summary").textContent = `Entrada ${price(canon.entry)} · Stop ${price(canon.stop)} · Alvo ${price(canon.target)} · ` +
+    (canon.gate.passed ? "Gate aprovado" : "Falhas · " + canon.gate.failed_conditions.join(", "));
+  $("json").textContent = JSON.stringify(canon, null, 2);
+  let externalEdit = false;
+  for (const name of patchFields) {
+    const input = field("result", name);
+    const next = valueOf(canon, name);
+    if (input.value === input.dataset.initial) {
+      input.value = input.dataset.initial = next;
+    } else if (next !== input.dataset.initial) {
+      input.dataset.initial = next;
+      externalEdit = true;
+    }
+  }
+  updateResultPreview();
+  const locked = superseded(canon);
+  $("result").inert = locked;
+  $("result").querySelector("button").disabled = locked;
+  if (locked) {
+    $("correctOpen").hidden = $("correctForm").hidden = true;
+    $("correctForm").reset();
+    syncCorrectFill();
+    $("resultStatus").textContent = "Veredito substituído por " + supersededList(canon).join(", ") + " — edição desativada.";
+    return;
+  }
+  $("correctOpen").hidden = !canWrite();
+  if (!$("correctForm").hidden && !Number.isFinite(prevFill) && Number.isFinite(canon.fill_price)) {
+    syncCorrectFill();
+    $("resultStatus").textContent = "Entrada real atualizada para " + price(canon.fill_price) + " — revise antes de confirmar.";
+  } else if (externalEdit) {
+    $("resultStatus").textContent = "Registro atualizado externamente — revise antes de salvar.";
+  }
 }
 
 $("dismiss").onclick = closeDetail;
 $("filter").onchange = () => {
   closeDetail();
   if (verdictAccessDenied) return;
+  verdictRowsRetried = false;
   recent = [];
   verdictLookupFailed = false;
   checks();
   loadVerdicts();
+  loadOpenVerdicts();
   if ($("filter").value !== "all") loadRecentVerdicts();
 };
 $("result").onsubmit = async event => {
   event.preventDefault();
-  if (verdictAccessDenied) return;
+  if (!canWrite()) return;
   const original = selected;
+  if (!original || superseded(original)) return;
   const patch = {};
   for (const name of patchFields) {
     const input = field("result", name);
@@ -1266,6 +2064,13 @@ $("result").onsubmit = async event => {
     else if (name === "closed_at") patch.closed_at = value + "-03:00";
     else patch[name] = input.valueAsNumber;
   }
+  const finalExecuted = patch.executed ?? original.executed;
+  const hasRealData = ["fill_price", "close_price", "closed_at", "manual_result_r"].some(name =>
+    known(patch[name] ?? original[name]));
+  if (hasRealData && finalExecuted !== true) {
+    $("resultStatus").textContent = "Marque Executado = Sim para manter preços ou resultado.";
+    return;
+  }
   if (!Object.keys(patch).length) {
     $("resultStatus").textContent = "Preencha um campo com o novo resultado.";
     return;
@@ -1274,24 +2079,96 @@ $("result").onsubmit = async event => {
   button.disabled = true;
   $("resultStatus").textContent = "Salvando…";
   try {
+    const generation = sessionGeneration;
     const saved = await api("verdicts/" + encodeURIComponent(original.verdict_id), patch);
-    if (selected === original) {
+    if (generation !== sessionGeneration) return;
+    savedVerdict(saved);
+    if (selected?.verdict_id === original.verdict_id) {
       showDetail(saved);
-      $("resultStatus").textContent = "Resultado salvo.";
+      if (!$("result").inert) $("resultStatus").textContent = "Resultado salvo.";
     }
-    await Promise.all([loadVerdicts(), $("filter").value !== "all" && loadRecentVerdicts()]);
+    await Promise.all([loadVerdicts(), loadOpenVerdicts(), $("filter").value !== "all" && loadRecentVerdicts(),
+      $("weekly").open && loadWeekly()]);
   } catch (error) {
-    if (selected === original) $("resultStatus").textContent = message(error);
+    if (selected?.verdict_id === original.verdict_id) $("resultStatus").textContent = message(error);
   } finally {
-    button.disabled = false;
+    button.disabled = $("result").inert;
   }
 };
 
+function syncCorrectFill() {
+  const keep = !$("correctForm").hidden && selected?.action === "enter" &&
+    Number.isFinite(selected.fill_price) && $("correctExecuted").value === "true";
+  $("correctFillWrap").hidden = !keep;
+  $("correctFillValue").textContent = keep ? price(selected.fill_price) : "";
+  $("correctKeepFill").checked = keep;
+}
+
+$("correctExecuted").onchange = syncCorrectFill;
+$("correctOpen").onclick = () => {
+  if (!canWrite() || !selected) return;
+  selected = canonicalVerdict(selected);
+  if (superseded(selected)) {
+    syncSelectedDetail();
+    return;
+  }
+  $("correctForm").hidden = false;
+  $("correctExecuted").value = String(selected.executed === true);
+  syncCorrectFill();
+  $("correctNotes").focus();
+};
+$("cancelCorrect").onclick = () => {
+  $("correctForm").hidden = true;
+  $("correctForm").reset();
+  syncCorrectFill();
+};
+$("correctForm").onsubmit = async event => {
+  event.preventDefault();
+  if (!canWrite() || !selected || $("submitCorrect").disabled) return;
+  const v = canonicalVerdict(selected);
+  if (JSON.stringify(v) !== JSON.stringify(selected)) syncSelectedDetail();
+  if (superseded(v)) return;
+  if (v.action === "enter" && $("correctExecuted").value === "true" &&
+      Number.isFinite(v.fill_price) && $("correctFillWrap").hidden) {
+    syncCorrectFill();
+    $("resultStatus").textContent = "Entrada real atualizada para " + price(v.fill_price) + " — revise antes de confirmar.";
+    return;
+  }
+  const reason = $("correctNotes").value.trim();
+  if (!reason) return;
+  const { dossier_id, side, answers, gate, target_label, override, entry, stop, target } = v;
+  const prefix = "[Correção de " + v.verdict_id + "] " + reason;
+  const body = { dossier_id, side, answers, gate, target_label, override, entry, stop, target,
+    supersedes: v.verdict_id, executed: v.action === "enter" && $("correctExecuted").value === "true",
+    notes: (prefix + (v.notes ? "\n" + v.notes : "")).slice(0, 4000) };
+  if (body.executed && Number.isFinite(v.fill_price) && $("correctKeepFill").checked)
+    body.fill_price = v.fill_price;
+  $("submitCorrect").disabled = true;
+  try {
+    const generation = sessionGeneration;
+    const saved = await api("verdicts", { method: "POST", body });
+    if (generation !== sessionGeneration) return;
+    savedVerdict({ ...body, action: v.action, plan_id: v.plan_id, ...saved }, v.verdict_id);
+    await Promise.all([loadVerdicts(), loadOpenVerdicts(), $("weekly").open && loadWeekly(),
+      selected?.verdict_id === v.verdict_id && openDetail(saved.verdict_id)]);
+    if (selected?.verdict_id === saved.verdict_id && !superseded(selected))
+      $("resultStatus").textContent = "Correção registrada · " + saved.verdict_id +
+        " (substituiu " + v.verdict_id + ") — confira o estado abaixo.";
+  } catch (error) {
+    if (selected?.verdict_id === v.verdict_id) $("resultStatus").textContent = message(error);
+  } finally {
+    $("submitCorrect").disabled = false;
+  }
+};
+
+let reloading = false;
 let recording = false, sending = false, planBusy = false;
 let pendingPlan, displayedQuery;
 const canWrite = () => Boolean(key && healthData && !verdictAccessDenied);
 function controls() {
   const allowed = canWrite();
+  if (!allowed) $("correctOpen").hidden = $("correctForm").hidden = true;
+  else if (selected && !superseded(selected)) $("correctOpen").hidden = false;
   $("journal").hidden = $("result").hidden = !allowed;
   $("savePlan").hidden = !allowed || recording;
   const canClose = allowed && !recording && known(dossier?.fimathe.marking.plan_id)
@@ -1299,14 +2176,19 @@ function controls() {
   $("closePlan").hidden = !canClose;
   $("closeControls").hidden = !canClose || !pendingPlan?.id;
   $("planConfirm").hidden = !allowed || !pendingPlan || recording;
-  $("prepare").disabled = !allowed || !dossier || recording || planBusy || requests.has("dossier");
+  $("prepare").disabled = !allowed || !dossier || recording || reloading || planBusy || requests.has("dossier");
   $("prepare").hidden = recording;
   $("manual").inert = recording || planBusy;
   $("edit").disabled = !key || recording || planBusy;
   $("closePlan").disabled = $("confirmPlan").disabled = $("cancelPlan").disabled = planBusy;
-  $("frozen").hidden = !recording;
-  $("interval").disabled = recording;
-  $("refresh").disabled = recording || refreshing;
+  $("frozen").hidden = !recording && !reloading;
+  $("frozen").textContent = reloading ? "Atualizando dados atuais…" : "Dossiê congelado · atualização suspensa";
+  $("interval").disabled = recording || reloading;
+  $("refresh").disabled = recording || reloading || refreshing;
+}
+
+function openIds(planId) {
+  return positionsForPlan(planId).map(v => v.verdict_id).sort();
 }
 
 function showPlan(action) {
@@ -1316,6 +2198,15 @@ function showPlan(action) {
   $("planWarning").textContent = action.id ? "Fechar plano " + action.id + " · " + action.body.reason + "?"
     : "Salvar " + sideLabel(action.body.side) + " · CR " + action.body.cr_low + " – " + action.body.cr_high
       + " a partir de agora? " + (action.previous ? "Substituirá " + action.previous : "Sem plano a substituir.");
+  action.openIds = openIds(action.id ?? action.previous);
+  if (action.openIds.length) $("planWarning").textContent += " Atenção: " +
+    (action.openIds.length === 1 ? "operação aberta " + action.openIds[0] + " continuará pendente"
+      : "operações abertas " + action.openIds.join(", ") + " continuarão pendentes") +
+    " no Diário até você registrar o fechamento.";
+  if (!action.id && dossier?.fimathe?.trigger?.occurred === true)
+    $("planWarning").textContent += " Canal consultado já tem gatilho; o plano salvo começa agora (pode voltar para waiting).";
+  if (!action.id && fallback && healthData?.price_source)
+    $("planWarning").textContent += " Atenção: plano será fixado na fonte fallback (" + healthData.price_source + ").";
 }
 
 async function previousPlan(side) {
@@ -1359,8 +2250,17 @@ $("closePlan").onclick = () => {
 };
 $("confirmPlan").onclick = async () => {
   if (!canWrite() || !pendingPlan || recording || planBusy) return;
-  const { id, body, previous } = pendingPlan;
+  const action = pendingPlan;
+  const { id, body, previous } = action;
+  const generation = sessionGeneration;
+  function reviewOpen(refresh = true) {
+    if (generation !== sessionGeneration) return;
+    showPlan(action);
+    $("planStatus").textContent = "As posições abertas mudaram. Revise e confirme novamente.";
+    if (refresh) return loadOpenVerdicts(false);
+  }
   function reviewChange(current) {
+    if (generation !== sessionGeneration) return;
     showPlan({ previous: current, body });
     $("planStatus").textContent = "O plano ativo mudou. Revise e confirme novamente.";
   }
@@ -1371,19 +2271,42 @@ $("confirmPlan").onclick = async () => {
       const current = await previousPlan(body.side);
       if (current !== previous) return reviewChange(current);
     }
+    try {
+      const startMutationSeq = verdictMutationSeq;
+      const startSeq = ++verdictSeq;
+      const latest = await api("verdicts?open_only=true&limit=101&order=desc");
+      if (!canWrite() || action !== pendingPlan) return;
+      if (verdictMutationSeq !== startMutationSeq || startSeq < openSnapshotSeq) return reviewOpen();
+      const result = reconcileVerdicts(latest.verdicts, { fromOpenQuery: true, seq: startSeq });
+      checks();
+      if (result.stale || result.staleConflict || result.needsOpenRefresh || openLookupFailed ||
+          JSON.stringify(openIds(id ?? previous)) !== JSON.stringify(action.openIds))
+        return reviewOpen(result.stale || result.staleConflict || result.needsOpenRefresh || openLookupFailed);
+    } catch (error) {
+      if (action !== pendingPlan) return;
+      openLookupFailed = true;
+      checks();
+      $("planStatus").textContent = "Posições abertas desatualizadas. " + message(error);
+      return;
+    }
     showPlan();
     const path = "fimathe/plans" + (id ? "/" + encodeURIComponent(id) + "/close" : "");
     let saved;
     try {
-      saved = await api(path, { method: "POST", body: id ? body : { ...body, expected_active_plan_id: previous ?? "" } });
+      const payload = { ...body, expected_open_verdict_ids: action.openIds };
+      if (!id) payload.expected_active_plan_id = previous ?? "";
+      saved = await api(path, { method: "POST", body: payload });
     } catch (error) {
+      if (error.status === 409 && error.code === "open_verdicts_changed") return reviewOpen();
       if (!id && error.status === 409) return reviewChange(await previousPlan(body.side));
       throw error;
     }
-    $("planStatus").textContent = (id ? "Plano fechado · " : "Plano salvo · ") + saved.plan_id;
+    if (generation !== sessionGeneration) return;
+    $("planStatus").textContent = (id ? "Plano fechado · " : "Plano salvo · ") + saved.plan_id +
+      (known(saved.price_source) ? " · fonte: " + saved.price_source : "");
     manual = undefined;
     toggle("edit", "manual", false);
-    await loadDossier();
+    await Promise.all([loadDossier(), loadOpenVerdicts()]);
   } catch (error) {
     $("planStatus").textContent = message(error);
   } finally {
@@ -1416,6 +2339,17 @@ for (const [name, text] of Object.entries(questions)) {
   $("answers").append(group);
 }
 
+function referenceEntry(data) {
+  const ref = data.fimathe.reference_entry?.price;
+  return Number.isFinite(ref) ? ref : data.price.last_close_m15;
+}
+
+function eligibleTarget(data, side, target) {
+  const entry = referenceEntry(data);
+  const dir = side === "buy" ? 1 : side === "sell" ? -1 : 0;
+  return Number.isFinite(entry) && Number.isFinite(target) && dir * (target - entry) > 0;
+}
+
 function verdictBody() {
   const f = dossier.fimathe;
   const answers = {};
@@ -1431,41 +2365,106 @@ function verdictBody() {
   const target = f.targets.find(t => t.label === target_label)?.price;
   return {
     dossier_id: dossier.dossier_id, side, answers, gate, target_label, override: $("override").checked,
-    notes: $("notes").value.trim(), entry: f.reference_entry?.price ?? "missing",
+    notes: $("notes").value.trim(), entry: referenceEntry(dossier) ?? "missing",
     stop: f.stop_suggestion?.price ?? "missing", target: target ?? "missing",
   };
 }
 
 function previewGate() {
-  const { gate, answers, override, notes, side } = verdictBody();
+  const { gate, answers, override, notes, side, target, target_label: targetLabel } = verdictBody();
+  const f = dossier.fimathe, action = answers.action.answer;
+  const invalidated = f.state === "invalidated" || f.state_detail?.invalidated === true;
+  const pref = f.preferred_target === "T2" ? "T2" : "T1";
+  const entry = referenceEntry(dossier), stop = f.stop_suggestion?.price;
+  const dir = side === "buy" ? 1 : side === "sell" ? -1 : 0;
+  $("targetHint").textContent = ["pass", "wait_retest"].includes(action)
+    ? "Ação " + action + ": a calibração hipotética usa o alvo preferencial do dossiê (" + pref + ")."
+    : "Alvo de referência: T2 (offset 0) · T1 mantido para comparação na calibração.";
+  const contradicts = (answers.closed_beyond_zn.answer === "yes" && f.trigger?.occurred === false) ||
+    (answers.late.answer === "no" && f.consumed?.late_flag === true);
+  const blocked = [
+    action === "enter" && dir && Number.isFinite(entry) && Number.isFinite(stop) && dir * (entry - stop) <= 0 &&
+      "Stop já ultrapassado pela entrada atual (risco ≤ 0) — não é possível registrar enter.",
+    action === "enter" && invalidated && "Gatilho invalidado — o servidor não aceita enter.",
+    action === "enter" && f.state !== side + "_triggered" && "Sem gatilho no lado " + sideLabel(side) + " — o servidor não aceita enter.",
+    action === "enter" && answers.late.answer === "yes" && "Com atraso = Sim, o servidor aceita apenas wait_retest ou pass.",
+    action && ["buy_armed", "sell_armed", "waiting"].includes(f.state) && action !== "pass" && "Sem gatilho — o servidor exige action = pass.",
+    contradicts && !(override && notes) && "Contradiz fato do motor — marque Override e preencha a justificativa.",
+    action === "enter" && (!["T1", "T2"].includes(targetLabel) || !eligibleTarget(dossier, side, target)) &&
+      "Selecione o alvo (T1 ou T2) à frente da entrada para registrar enter.",
+  ].filter(Boolean);
   const complete = side && Object.values(answers).every(a =>
     (a.answer || Number.isFinite(a.score)) && a.p >= 0 && a.p <= 1);
-  const needsPass = !$("passOnly").hidden && answers.action.answer !== "pass";
   const review = !$("reviewWarning").hidden && !$("review").checked;
   $("notes").required = override;
-  $("gatePreview").textContent = gate.version + " · " + (!complete ? "Preencha as respostas e probabilidades."
-    : gate.passed ? "Aprovado" : "Reprovado · " + gate.failed_conditions.join(" · "));
-  $("gatePreview").className = complete && !gate.passed ? "gold" : "";
-  $("submitRecord").disabled = sending || !complete || needsPass || review || (override && !notes);
+  const result = !complete ? "Preencha as respostas e probabilidades."
+    : gate.passed ? "Aprovado" : "Reprovado · " + gate.failed_conditions.join(" · ");
+  $("gatePreview").textContent = gate.version + " · " + (blocked.join(" ") || result) +
+    (action === "enter" && Number.isFinite(target) ? " · Alvo " + targetLabel + " (" + price(target) + ")" : "") +
+    (dossier.management?.reasons?.includes("plan_not_active") ? " · Atenção: plano encerrado/inativo" : "");
+  $("gatePreview").className = blocked.length || (complete && !gate.passed) ||
+    dossier.management?.reasons?.includes("plan_not_active") ? "gold" : "";
+  $("submitRecord").disabled = sending || !complete || blocked.length > 0 || review || (override && !notes);
 }
 $("record").oninput = previewGate;
 
-function finishRecord() {
+async function finishRecord(reload = false) {
   recording = false;
+  frozenAtMs = undefined;
+  reloading = reload;
   $("record").hidden = true;
   $("record").reset();
   controls();
-  schedule();
+  try {
+    if (reload) {
+      await Promise.all([
+        load("health", () => api("health"), health, error => {
+          health();
+          $("error").textContent = error + " Dados anteriores podem estar desatualizados.";
+          checks();
+        }),
+        loadDossier(), verdictAccessDenied ? Promise.resolve() : loadOpenVerdicts(),
+      ]);
+      checks();
+    }
+  } finally {
+    reloading = false;
+    controls();
+    schedule();
+  }
 }
 $("cancelRecord").onclick = () => {
   if (sending) return;
   $("recordStatus").textContent = "";
-  finishRecord();
+  return finishRecord(true);
 };
+
+function materialFacts(data) {
+  const f = data.fimathe;
+  return {
+    plan_id: f.marking?.plan_id, invalidated: f.state_detail?.invalidated,
+    "trigger.occurred": f.trigger?.occurred, "trigger.bar_open_utc": f.trigger?.bar_open_utc,
+    T1: f.targets.find(t => t.label === "T1")?.price, T2: f.targets.find(t => t.label === "T2")?.price,
+    bid: data.price.bid, ask: data.price.ask, spread: data.price.spread,
+    state: f.state, side_resolved: f.side_resolved, price_source: data.price_source,
+    last_bar_close_utc: data.price.last_bar_close_utc, "reference_entry.price": f.reference_entry?.price,
+    "stop_suggestion.price": f.stop_suggestion?.price, late_flag: f.consumed?.late_flag,
+    "management.active": data.management?.active,
+    "management.reasons": JSON.stringify([...(data.management?.reasons ?? [])].sort()),
+    "management.alerts": JSON.stringify((data.management?.alerts ?? []).map(a => [a.code, a.severity]).sort()),
+    "state_detail.events": JSON.stringify((f.state_detail?.events ?? [])
+      .filter(e => ["tp1_reached", "tp2_reached"].includes(e.type)).map(e => [e.type, e.time_utc]).sort()),
+    "data_quality.warnings": JSON.stringify([...(data.data_quality?.warnings ?? [])].sort()),
+    "data_quality.stale_sources": JSON.stringify([...(data.data_quality?.stale_sources ?? [])].sort()),
+    "news_risk.score_1_5": data.calendar?.news_risk?.score_1_5,
+  };
+}
+
 $("prepare").onclick = async () => {
-  if (!canWrite() || recording || planBusy || !dossier || requests.has("dossier")) return;
-  const previous = dossier.dossier_id;
+  if (!canWrite() || recording || reloading || planBusy || !dossier || requests.has("dossier")) return;
+  const previous = materialFacts(dossier);
   recording = true;
+  frozenAtMs = Date.now();
   clearTimeout(timer);
   showPlan();
   $("recordStatus").textContent = "Persistindo o dossiê…";
@@ -1473,25 +2472,32 @@ $("prepare").onclick = async () => {
     const params = new URLSearchParams(displayedQuery.params);
     params.set("persist", "true");
     const data = await api("dossier/xauusd?" + params);
-    if (!canWrite() || !recording) return finishRecord();
+    if (!canWrite() || !recording) return finishRecord(false);
     renderDossier({ ...displayedQuery, data });
     loadBars(data.price_source, data.asof_utc);
     const f = data.fimathe;
     const levels = ["T1", "T2"].map(label => label + " " + price(f.targets.find(t => t.label === label)?.price));
     $("record").reset();
+    $("targetLabel").value = ["T2", "T1"].find(label =>
+      eligibleTarget(data, f.side_resolved, f.targets.find(t => t.label === label)?.price)) ?? "missing";
+    const facts = materialFacts(data);
+    const changed = Object.keys(facts).filter(name => facts[name] !== previous[name]);
     $("snapshot").textContent = [data.dossier_id, show(f.side_resolved), f.state,
-      "Entrada " + price(f.reference_entry?.price), "Stop " + price(f.stop_suggestion?.price), ...levels].join(" · ");
+      "Entrada " + price(referenceEntry(data)), "Stop " + price(f.stop_suggestion?.price), ...levels].join(" · ");
     $("sideChoice").hidden = known(f.side_resolved);
     $("recordSide").required = !known(f.side_resolved);
     $("passOnly").hidden = !["buy_armed", "sell_armed", "waiting"].includes(f.state);
-    $("reviewWarning").hidden = previous === data.dossier_id;
+    const planInactive = data.management?.reasons?.includes("plan_not_active") === true;
+    $("reviewWarning").hidden = !changed.length && !planInactive;
+    if (changed.length) $("snapshot").textContent += " · Alterações: " + changed.join(", ");
+    if (planInactive) $("snapshot").textContent += " · Plano encerrado/inativo (plan_not_active)";
     $("review").required = !$("reviewWarning").hidden;
     $("record").hidden = false;
     $("recordStatus").textContent = "";
     previewGate();
   } catch (error) {
     $("recordStatus").textContent = message(error);
-    finishRecord();
+    finishRecord(false);
   }
 };
 $("record").onsubmit = async event => {
@@ -1502,25 +2508,33 @@ $("record").onsubmit = async event => {
   sending = $("submitRecord").disabled = $("cancelRecord").disabled = true;
   $("recordStatus").textContent = "Registrando…";
   try {
-    const saved = await api("verdicts", { method: "POST", body: verdictBody() });
-    $("recordStatus").textContent = "Veredito registrado · " + saved.verdict_id;
-    finishRecord();
-    await Promise.all([loadVerdicts(), $("filter").value !== "all" && loadRecentVerdicts(), loadWeekly()]);
+    const body = verdictBody();
+    const generation = sessionGeneration;
+    const saved = await api("verdicts", { method: "POST", body });
+    if (generation !== sessionGeneration) return;
+    savedVerdict({ ...body, action: body.answers.action.answer, ...saved });
+    if (body.answers.action.answer === "enter") {
+      $("recordStatus").textContent = "Decisão registrada · " + saved.verdict_id + " · confirme a execução abaixo";
+      $("verdicts").open = true;
+      openDetail(saved.verdict_id);
+    } else $("recordStatus").textContent = "Veredito registrado · " + saved.verdict_id;
+    await Promise.all([finishRecord(true), loadVerdicts(),
+      $("filter").value !== "all" && loadRecentVerdicts(), loadWeekly()]);
   } catch (error) {
     $("recordStatus").textContent = message(error);
-    if (verdictAccessDenied) finishRecord();
+    if (verdictAccessDenied) finishRecord(false);
   } finally {
     sending = $("cancelRecord").disabled = false;
     if (recording) previewGate();
   }
 };
 
-function schedule() {
+function schedule(retryBar = false) {
   clearTimeout(timer);
   const mode = $("interval").value;
-  if (!key || recording || mode === "off") return;
+  if (!key || recording || reloading || mode === "off") return;
   const quarter = 15 * 60000;
-  const delay = mode === "30" ? 30000 : quarter - Date.now() % quarter + 5000;
+  const delay = mode === "30" ? 30000 : retryBar ? 20000 : quarter - Date.now() % quarter + 5000;
   timer = setTimeout(() => refresh(false), Math.max(delay, retryAt - Date.now()));
 }
 
@@ -1535,7 +2549,12 @@ $("weekly").ontoggle = () => {
 
 let connected = false, refreshing = false;
 async function refresh(manualRefresh = true) {
-  if (!key || recording || refreshing) return;
+  if (!key || recording || reloading || refreshing) return;
+  const closeMode = $("interval").value === "close";
+  if (manualRefresh) {
+    barRetries = 0;
+    verdictRowsRetried = false;
+  }
   refreshing = true;
   clearTimeout(timer);
   $("refresh").disabled = true;
@@ -1547,18 +2566,18 @@ async function refresh(manualRefresh = true) {
     const includeWeekly = manualRefresh || !connected;
     connected = true;
     await Promise.all([
-      loadDossier(), loadVerdicts(),
+      loadDossier(), loadVerdicts(), loadOpenVerdicts(),
       !verdictAccessDenied && $("filter").value !== "all" && loadRecentVerdicts(),
       includeWeekly && loadWeekly(),
       load("news", () => api("news/gold?hours=24&limit=10"),
-        data => renderList("news", data.items, data.source_status.rss === "ok"
-          ? "Nenhuma manchete nas últimas 24 h." : "Fonte RSS indisponível ou desatualizada.",
-          n => [n.title, [brt(n.published_utc) + " BRT", n.source, ...n.tags].join(" · ")]),
+        data => renderList("news", data.items, "Nenhuma manchete nas últimas 24 h.",
+          n => [n.title, [brt(n.published_utc) + " BRT", n.source, ...n.tags].join(" · ")],
+          data.source_status?.rss !== "ok" && "Fonte RSS indisponível ou desatualizada."),
         error => { $("news").replaceChildren(node("li", error, "negative")); }),
       load("events", () => api("calendar/next?hours=48"),
-        data => renderList("events", data.events, data.source.stale
-          ? "Calendário indisponível ou desatualizado." : "Nenhum evento no período.",
-          e => [e.title, brt(e.time_utc) + " · " + e.currency]),
+        data => renderList("events", data.events, "Nenhum evento no período.",
+          e => [e.title, brt(e.time_utc) + " · " + e.currency],
+          data.source?.stale === true && "Calendário indisponível ou desatualizado."),
         error => { $("events").replaceChildren(node("li", error, "negative")); }),
     ]);
   } catch (error) {
@@ -1568,7 +2587,12 @@ async function refresh(manualRefresh = true) {
   } finally {
     refreshing = false;
     controls();
-    schedule();
+    const lastClose = Date.parse(dossier?.price?.last_bar_close_utc);
+    const behind = !Number.isFinite(lastClose) || lastClose < Math.floor(Date.now() / 900000) * 900000;
+    const retry = !manualRefresh && closeMode && $("interval").value === "close" && !recording &&
+      healthData?.market_open === true && behind && barRetries < 3;
+    barRetries = retry ? barRetries + 1 : 0;
+    schedule(retry);
   }
 }
 
@@ -1589,7 +2613,7 @@ window.addEventListener("keydown", event => {
 });
 
 $("refresh").onclick = () => refresh();
-$("interval").onchange = schedule;
+$("interval").onchange = () => { barRetries = 0; schedule(); };
 $("timeframes").onclick = event => {
   if (event.target.tagName !== "BUTTON" || tf === event.target.textContent) return;
   tf = event.target.textContent;

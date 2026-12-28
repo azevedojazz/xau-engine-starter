@@ -47,8 +47,11 @@
         </div>
       </div>
       <div class="line signal">
-        <div role="status"><h2 id="signal">Sem conexão</h2><small id="reason"></small></div>
+        <div role="status"><h2 id="signal">Sem conexão</h2><small id="reason"></small>
+          <button type="button" id="openActiveTrade" class="link-chip" hidden>Abrir veredito</button></div>
         <div class="end price"><strong id="close">—</strong><small id="barTime">Fechamento M15 · — BRT</small></div>
+      </div>
+      <div id="orphanOpen" class="line orphan-open" role="status" hidden>
       </div>
     </section>
     <section id="decisionContext" class="panel">
@@ -92,7 +95,7 @@
             <dl id="costSpread"></dl>
             <button type="button" id="quoteToggle" class="link-chip" aria-expanded="false" aria-controls="costs">Detalhes da cotação ▾</button>
             <dl id="costs" hidden></dl>
-            <small class="criterion-foot" title="XM GOLD · Sem comissão, slippage ou swap">Só spread · 0,01 lote = US$ 1/US$ 1</small>
+            <small id="costFoot" class="criterion-foot" title="XM GOLD · Sem comissão, slippage ou swap">Ref. custo (gate sem R:R mín.) · 0,01 = US$ 1</small>
           </div>
         </li>
         <li>
@@ -137,7 +140,7 @@
         <label>CR inferior<input type="number" step="any" min="0.01" name="cr_low" required></label>
         <label>CR superior<input type="number" step="any" min="0.01" name="cr_high" required></label>
         <label>Lado<select name="side"><option>buy</option><option>sell</option></select></label>
-        <label>Desde (BRT, opcional)<input type="datetime-local" name="cr_since"></label>
+        <label>Desde (BRT, só consulta)<input type="datetime-local" name="cr_since"></label>
         <button class="primary">Consultar</button><button id="auto" type="button">Usar plano ativo</button>
         <button type="button" id="savePlan" hidden>Salvar plano ativo</button>
         <div id="manualPreview" class="manual-preview" role="status" hidden></div>
@@ -155,12 +158,14 @@
     <div class="cards">
       <section class="panel">
         <h2>Volume · RVOL</h2>
+        <small class="muted">M15</small>
         <div class="line"><strong id="rvol">—</strong><span class="badge" id="volumeRegime"></span></div>
         <svg id="volumeMeter" viewBox="0 0 200 22" aria-hidden="true"></svg>
         <small class="scale"><span>Fraco</span><span>Média 1,0x</span><span>Forte</span></small>
       </section>
       <section class="panel">
         <h2>Volatilidade · ATR</h2>
+        <small class="muted">M15</small>
         <div class="line">
           <strong id="atr">—</strong><span class="badge" id="volatility"></span>
           <svg id="spark" viewBox="0 0 96 28" role="img" aria-label="Histórico de ATR relativo M15"></svg>
@@ -170,6 +175,7 @@
       </section>
       <section class="panel">
         <h2>Direção e força · ADX</h2>
+        <small class="muted">M15</small>
         <div class="line"><strong id="adx">—</strong><span class="badge" id="strength"></span></div>
         <svg id="diMeter" viewBox="0 0 200 6" aria-hidden="true"></svg>
         <div class="line direction">
@@ -181,6 +187,7 @@
       <section class="panel">
         <h2>Impulso do candle · Corpo / ATR</h2>
         <div class="line"><strong id="bodyRatio">—</strong><span class="badge" id="bodyRegime"></span></div>
+        <small id="bodySource"></small>
         <svg id="bodyMeter" viewBox="0 0 200 22" aria-hidden="true"></svg>
         <small class="scale body-scale"><span>0%</span><span>Firme 60%</span><span>100%</span></small>
       </section>
@@ -188,6 +195,7 @@
         <h2>Notícias e calendário</h2>
         <div class="line" id="risk" data-tone="neutral"><strong id="score">—</strong><span class="badge" id="riskLabel"></span></div>
         <svg id="riskMeter" viewBox="0 0 200 10" aria-hidden="true"></svg>
+        <small id="riskReason"></small>
         <div id="event"></div><b id="countdown"></b>
       </section>
       <section class="panel">
@@ -256,6 +264,23 @@
           <label>Fechamento (BRT)<input type="datetime-local" step="any" name="closed_at"></label>
           <label>Resultado (R)<input type="number" step="any" name="manual_result_r"></label>
           <button class="primary">Salvar resultado</button>
+        </form>
+        <small id="resultPreview" role="status"></small>
+        <small>Preencher saída, fechamento ou resultado encerra o acompanhamento Em operação.</small>
+        <button type="button" id="correctOpen" class="link-chip" hidden>Corrigir via novo veredito (supersedes)</button>
+        <form id="correctForm" class="controls" hidden>
+          <label id="correctExecWrap">Estado da execução
+            <select id="correctExecuted">
+              <option value="true">Sim (reabrir / manter em operação)</option>
+              <option value="false">Não (pendente / não executada)</option>
+            </select>
+          </label>
+          <label id="correctFillWrap" hidden><input type="checkbox" id="correctKeepFill"> Manter entrada real (<span id="correctFillValue"></span>)</label>
+          <label>Motivo da correção
+            <input id="correctNotes" type="text" maxlength="500" required placeholder="Ex.: fechamento registrado por engano">
+          </label>
+          <button class="primary" id="submitCorrect">Confirmar correção</button>
+          <button type="button" id="cancelCorrect">Cancelar</button>
         </form>
         <p id="resultStatus" role="status"></p>
       </div>

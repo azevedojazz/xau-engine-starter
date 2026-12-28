@@ -1,6 +1,6 @@
 """Rotulador de barras M15 fechadas, já recortadas pelo horizonte do veredito."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -13,7 +13,7 @@ from xau.timeutil import market_open_seconds_between
 @dataclass(frozen=True, slots=True)
 class Outcome:
     target_label: str
-    hit_t1_first: bool
+    hit_t1_first: bool | Missing
     hit_t2_first: bool | Missing
     hit_stop_first: bool
     mfe_atr: float | Missing
@@ -21,7 +21,7 @@ class Outcome:
     r_multiple: float
 
     @property
-    def green(self) -> bool:
+    def green(self) -> bool | Missing:
         return self.hit_t1_first
 
     @property
@@ -43,6 +43,43 @@ def first_m15_open(start: datetime) -> datetime:
     return floor if start == floor else floor + Timeframe.M15.delta
 
 
+def _trigger_or_edge(f: dict[str, Any]) -> float | None:
+    trigger = f.get("trigger")
+    close = None
+    if isinstance(trigger, dict) and trigger.get("occurred") is True:
+        close = _field(trigger.get("bar"), "c")
+    return close or _field(f.get("zn"), "zn_outer_edge")
+
+
+def _targets(f: dict[str, Any]) -> dict[str, float | None]:
+    items = f.get("targets")
+    if not isinstance(items, list):
+        return {}
+    return {t["label"]: _field(t, "price") for t in items if isinstance(t, dict) and "label" in t}
+
+
+def resolve_enter_levels(
+    dossier: Mapping[str, Any],
+    side: str,
+    *,
+    entry: float | None,
+    stop: float | None,
+    target: float | None,
+    target_label: str,
+) -> tuple[float | None, float | None, float | None, str]:
+    f = dossier.get("fimathe")
+    if not isinstance(f, dict):
+        f = {}
+    preferred = "T2" if f.get("preferred_target") == "T2" else "T1"
+    label = target_label if target_label in ("T1", "T2", "other") else preferred
+    return (
+        _price(entry) or _field(f.get("reference_entry"), "price") or _trigger_or_edge(f),
+        _price(stop) or _field(f.get("stop_suggestion"), "price"),
+        _price(target) or _targets(f).get(label),
+        label,
+    )
+
+
 def label_outcome(
     row: VerdictRow, dossier: dict[str, Any], bars: Sequence[Bar], cutoff: datetime | None = None
 ) -> Outcome | None:
@@ -54,33 +91,33 @@ def label_outcome(
     if not bars or side not in ("buy", "sell"):
         return None
     direction = 1 if side == "buy" else -1
-    targets = {t["label"]: _field(t, "price") for t in f["targets"]}
-    stop = _field(f.get("stop_suggestion"), "price")
-    edge = _field(f.get("zn"), "zn_outer_edge")
-    trigger = f.get("trigger", {})
-    close = None
-    if isinstance(trigger, dict) and trigger.get("occurred") is True:
-        close = _field(trigger.get("bar"), "c")
-    # Dossiês antigos podem ter preferred_target="missing" mesmo com ambos os alvos.
-    label = "T2" if f.get("preferred_target") == "T2" else "T1"
+    targets = _targets(f)
     if row.action == "enter":
-        entry = _price(row.entry) or _field(f.get("reference_entry"), "price") or close or edge
-        stop = _price(row.stop) or stop
-        if row.target_label in ("T1", "T2", "other"):
-            label = row.target_label
-        if row.target is not None:
-            targets[label] = _price(row.target)
+        entry, stop, target, label = resolve_enter_levels(
+            dossier,
+            side,
+            entry=row.entry,
+            stop=row.stop,
+            target=row.target,
+            target_label=row.target_label or MISSING,
+        )
+        targets[label] = target
     else:
-        entry = close or edge
+        entry = _trigger_or_edge(f)
+        stop = _field(f.get("stop_suggestion"), "price")
+        label = "T2" if f.get("preferred_target") == "T2" else "T1"
     t1, t2, target = targets.get("T1"), targets.get("T2"), targets.get(label)
-    if entry is None or stop is None or t1 is None or target is None:
+    if entry is None or stop is None or target is None:
         return None
     risk = direction * (entry - stop)
     if risk <= 0 or direction * (target - entry) <= 0:
         return None
 
-    hit1 = stopped = False
-    hit2: bool | Missing = MISSING if t2 is None else False
+    t1_valid = t1 is not None and direction * (t1 - entry) > 0
+    t2_valid = t2 is not None and direction * (t2 - entry) > 0
+    hit1: bool | Missing = False if t1_valid else MISSING
+    hit2: bool | Missing = False if t2_valid else MISSING
+    stopped = False
     exit_price: float | None = None
     mfe = mae = 0.0
     expected = first_m15_open(row.created_at) if row.created_at else bars[0].open_time_utc
@@ -100,13 +137,13 @@ def label_outcome(
             if exit_price is None:
                 exit_price = stop
             continue
-        if direction * (best - t1) >= 0:
+        if t1_valid and t1 is not None and direction * (best - t1) >= 0:
             hit1 = True
-        if t2 is not None and direction * (best - t2) >= 0:
+        if t2_valid and t2 is not None and direction * (best - t2) >= 0:
             hit2 = True
         if exit_price is None and direction * (best - target) >= 0:
             exit_price = target
-        resolved = hit1 and hit2 is not False and exit_price is not None
+        resolved = hit1 is not False and hit2 is not False and exit_price is not None
     if not resolved and cutoff is not None and market_open_seconds_between(expected, cutoff) >= 15 * 60:
         return None
     if exit_price is None:
@@ -116,7 +153,7 @@ def label_outcome(
         target_label=label,
         hit_t1_first=hit1,
         hit_t2_first=hit2,
-        hit_stop_first=stopped and not hit1 and hit2 is not True,
+        hit_stop_first=stopped and hit1 is not True and hit2 is not True,
         mfe_atr=round(mfe / atr, 10) if atr else MISSING,
         mae_atr=round(mae / atr, 10) if atr else MISSING,
         r_multiple=round(direction * (exit_price - entry) / risk, 10),

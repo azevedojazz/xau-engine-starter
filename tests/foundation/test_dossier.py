@@ -25,7 +25,7 @@ from tests.foundation.conftest import FakeClock, hdr, make_settings
 from xau.calc.types import MISSING, Timeframe
 from xau.jsonutil import dumps
 from xau.main import create_app
-from xau.models import BarRow, DossierRow, FimathePlan, QuoteRow, SourceStatus
+from xau.models import BarRow, DossierRow, FimathePlan, QuoteRow, SourceStatus, VerdictRow
 from xau.services.fimathe_plans import list_plans
 from xau.services.source_status import mark_error, mark_ok
 from xau.timeutil import utc_to_server, utcnow
@@ -403,6 +403,58 @@ def test_live_equals_replay_after_future_ingestion(
             app.state.engine.dispose()
 
 
+@pytest.mark.parametrize("future", [False, True])
+def test_open_plan_check_without_page_or_clock_cutoff(client: TestClient, app: FastAPI, future: bool) -> None:
+    from tests.slice_e.conftest import dossier_payload, insert_dossier
+    from tests.slice_e.test_verdicts import body
+
+    pid = _plan(client, **MANUAL)["plan_id"]
+    factory = app.state.sessionmaker
+    headers = hdr("verdicts")
+    insert_dossier(factory, "linked", dossier_payload(marking={"plan_id": pid}))
+    insert_dossier(factory, "other", dossier_payload(marking={"plan_id": "other"}))
+    saved = client.post("/v1/verdicts", headers=headers, json=body(dossier_id="other", executed=True))
+    assert saved.status_code == 201
+    with factory() as session:
+        template = session.execute(select(VerdictRow.__table__)).mappings().one()
+        if not future:
+            session.execute(
+                insert(VerdictRow), [dict(template, verdict_id=f"ver_z{i}") for i in range(1000)]
+            )
+        created = template["created_at"] + timedelta(milliseconds=1 if future else -1)
+        session.execute(
+            insert(VerdictRow),
+            [dict(template, verdict_id="ver_linked", dossier_id="linked", created_at=created)],
+        )
+        session.commit()
+    conflict = client.post(
+        f"{PLANS}/{pid}/close", headers=headers, json={"reason": "manual", "expected_open_verdict_ids": []}
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "open_verdicts_changed"
+
+
+@pytest.mark.parametrize("close", [True, False])
+def test_expected_open_verdict_ids(client: TestClient, app: FastAPI, close: bool) -> None:
+    from tests.slice_e.conftest import dossier_payload, insert_dossier
+    from tests.slice_e.test_verdicts import body
+
+    headers = hdr("verdicts")
+    first = _plan(client, **MANUAL, expected_open_verdict_ids=[])
+    pid = first["plan_id"]
+    insert_dossier(app.state.sessionmaker, "linked", dossier_payload(marking={"plan_id": pid}))
+    saved = client.post("/v1/verdicts", headers=headers, json=body(dossier_id="linked", executed=True))
+    assert saved.status_code == 201, saved.text
+    vid = saved.json()["verdict_id"]
+    path = f"{PLANS}/{pid}/close" if close else PLANS
+    payload = {"reason": "manual"} if close else {**MANUAL, "expected_active_plan_id": pid}
+    conflict = client.post(path, headers=headers, json={**payload, "expected_open_verdict_ids": []})
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "open_verdicts_changed"
+    ok = client.post(path, headers=headers, json={**payload, "expected_open_verdict_ids": [vid, vid]})
+    assert ok.status_code == (200 if close else 201), ok.text
+
+
 def test_expected_active_plan_id(client: TestClient) -> None:
     first = _plan(client, **MANUAL, expected_active_plan_id="")
     second = _plan(client, **MANUAL, expected_active_plan_id=first["plan_id"])
@@ -689,7 +741,9 @@ def test_trigger_spread_ignores_late_quotes(client: TestClient, app: FastAPI, cl
 def test_plan_pins_cloud_feed_and_warns_on_legacy(client: TestClient, app: FastAPI, clock: FakeClock):
     closed = AT.replace(minute=30, second=0)
     _seed(app, dict(_row(closed - M15, 4065, offset=0), source="oanda_practice"))
-    plan_id = _plan(client, **MANUAL)["plan_id"]
+    saved = _plan(client, **MANUAL)
+    assert saved["price_source"] == "oanda_practice"
+    plan_id = saved["plan_id"]
     with app.state.sessionmaker.begin() as session:
         plan = session.get(FimathePlan, plan_id)
         assert plan.params_snapshot_json["price_source"] == "oanda_practice"
@@ -704,6 +758,7 @@ def test_plan_pins_cloud_feed_and_warns_on_legacy(client: TestClient, app: FastA
     assert pinned["session"]["daily_pause_in_minutes"] == MISSING
     assert "price.oanda_practice" in pinned["data_quality"]["stale_sources"]
     assert "plan_source_unpinned" not in pinned["data_quality"]["warnings"]
+    assert client.get(f"{PLANS}/legacy", headers=hdr("read")).json()["price_source"] == MISSING
     unpinned = _dossier(client, plan_id="legacy")
     assert unpinned["price_source"] == "mt5_push"
     assert "plan_source_unpinned" in unpinned["data_quality"]["warnings"]

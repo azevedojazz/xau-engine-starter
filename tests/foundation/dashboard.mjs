@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 
 class Element {
+  checked = false;
   dataset = {};
   children = [];
   get firstChild() { return this.children[0]; }
@@ -25,12 +26,20 @@ class Element {
   reportValidity() { return true; }
   focus() { document.activeElement = this; }
   addEventListener(name, listener) { this["on" + name] = listener; }
-  querySelector() { return {}; }
+  removeAttribute(name) { delete this.attrs[name]; }
+  prepend(item) { this.children.unshift(item); }
+  scrollIntoView() {}
+  querySelector() { return this.button ??= {}; }
 }
 const elements = new Map();
 function get(id) {
   if (!elements.has(id)) elements.set(id, new Element());
   return elements.get(id);
+}
+for (const name of ["fill_price", "close_price", "manual_result_r"]) {
+  Object.defineProperty(get(name), "valueAsNumber", {
+    get() { return this.value === "" ? NaN : Number(this.value); },
+  });
 }
 const steps = ["opMacro", "opSession", "opTrigger", "opTarget", "opJournal"];
 const source = "xm_mt5";
@@ -55,7 +64,8 @@ let responses = [];
 const drawn = [];
 let verdictStatus = 200;
 let verdictCalls = 0;
-let verdictList = [];
+let verdictList = [], openList, releaseHealth, detailResponse;
+let weeklyCalls = 0, dossierCalls = 0, openCalls = 0;
 let resets = 0;
 let rendered;
 let drawnSide, chartMessage, drawnPoints, drawnEntry;
@@ -65,6 +75,12 @@ let filteredResponse;
 const patches = [];
 const writes = [], persisted = [];
 let postStatus = 201;
+const deferred = new Map();
+function delayNext(path) {
+  const request = Promise.withResolvers();
+  deferred.set("/v1/" + path, request.promise);
+  return request.resolve;
+}
 let buyPlan = "p1";
 let testPlans = false;
 const reply = data => ({ ok: true, json: () => data });
@@ -122,18 +138,18 @@ const code = readFileSync(new URL("../../src/xau/ui/assets/app.js", import.meta.
 assert.doesNotMatch(code, /demo/i);
 assert.doesNotMatch(readFileSync(new URL("../../src/xau/ui/index.html", import.meta.url), "utf8"), /demo/i);
 let formatPrice = String;
-let elapsedMs = 0;
+let elapsedMs = 0, timerTick, fixedNow, scheduled;
 const app = runInNewContext(code.replace(/^import .*;/, "") +
-  "\n({ get activePlan() { return activePlan; }, pct, closedMessage, channelGuidance, renderManualPreview, renderDossier, decisionContext, configureLogout, api, health, decision, loadVerdicts, loadDossier, showDetail, loadBars, cards, duration, sparkline, countdown, renderSourceAge })", {
+  "\n({ get activePlan() { return activePlan; }, openDetail, awaitingReopenBar, latestReopenMs, pct, closedMessage, channelGuidance, renderManualPreview, renderDossier, decisionContext, configureLogout, api, health, decision, loadVerdicts, loadOpenVerdicts, weekly, showPlan, loadDossier, showDetail, loadBars, cards, duration, sparkline, countdown, renderSourceAge })", {
   location: { replace(path) { destination = path; } },
-  Date: class extends Date { static now() { return Date.now() + elapsedMs; } },
+  Date: class extends Date { static now() { return (fixedNow ?? Date.now()) + elapsedMs; } },
   document, indicators, resetZoom: charts.resetZoom,
   Node: Element, sessionStorage: storage, localStorage: storage, window: { addEventListener(name, fn) { listeners[name] = fn; } },
   FormData: class {
     *[Symbol.iterator]() { yield* [["cr_low", "95"], ["cr_high", "105"], ["side", "buy"]]; }
   },
-  URLSearchParams, AbortSignal, clearTimeout, setInterval() {}, theme() {}, brt: String, price: value => formatPrice(value),
-  setLevels(f, vwap, entry) { drawnSide = f?.side_resolved; drawnEntry = entry; }, setBars(data, message, points) {
+  URLSearchParams, AbortSignal, clearTimeout, setInterval(fn) { timerTick = fn; }, theme() {}, brt: String, price: value => formatPrice(value),
+  setLevels(f, vwap, entry) { drawnSide = f?.side_resolved; drawnEntry = entry?.entry; }, setBars(data, message, points) {
     chartMessage = message;
     drawnPoints = points;
     if (data.bars.length) { drawn.push(data); rendered = data; }
@@ -141,6 +157,10 @@ const app = runInNewContext(code.replace(/^import .*;/, "") +
   },
   TypeError,
   setTimeout(resolve, delay) {
+    if (get("interval").value === "close") {
+      scheduled = { resolve, delay };
+      return;
+    }
     assert.equal(get("updated").textContent, "Acordando servidor…");
     assert.equal(get("statusBanner").textContent, "Acordando servidor…");
     assert.equal(get("error").textContent, "");
@@ -148,6 +168,11 @@ const app = runInNewContext(code.replace(/^import .*;/, "") +
     resolve();
   },
   fetch(path, options) {
+    if (deferred.has(path)) {
+      const next = deferred.get(path);
+      deferred.delete(path);
+      return next;
+    }
     if (path === "/ui/session") return reply({ gate_enabled: gateEnabled, authenticated: true });
     if (path === "/ui/logout") {
       assert.equal(options.method, "POST");
@@ -161,14 +186,26 @@ const app = runInNewContext(code.replace(/^import .*;/, "") +
       if (next === 200) return reply("ok");
       return { status: next, headers: { get: () => "1" }, json: () => ({ error: { message: "bad" } }) };
     }
-    if (path === "/v1/health") return new Promise(() => {});
+    if (path === "/v1/health") return releaseHealth ? reply(live) : new Promise(resolve => { releaseHealth = resolve; });
+    if (path.startsWith("/v1/news/")) return reply({ items: [{ title: "RSS", tags: [] }], source_status: { rss: "stale" } });
+    if (path.startsWith("/v1/calendar/")) return reply({ events: [{ title: "Evento" }], source: { stale: true } });
+    if (path === "/v1/verdicts?open_only=true&limit=101&order=desc") {
+      openCalls++;
+      return openList === null ? { status: 500 } : reply({ verdicts: openList ?? verdictList.filter(v =>
+        v.action === "enter" && v.executed && !v.superseded_by?.length &&
+        [v.closed_at, v.manual_result_r, v.close_price].every(value => value === "missing")) });
+    }
+    if (path === "/v1/verdicts/saved") return reply({ ...approved, verdict_id: "saved", action: "enter" });
+    if (path === "/v1/verdicts/ver_trade" && options.method === "GET") return reply(openList[0]);
+    if (detailResponse && path === "/v1/verdicts/" + detailResponse.verdict_id) return reply(detailResponse);
+    if (path.startsWith("/v1/dossier/") && !path.includes("persist=true")) dossierCalls++;
     if (options.method === "POST") {
       writes.push({ path, body: JSON.parse(options.body) });
       if (path === "/v1/fimathe/plans" && postStatus === 409) buyPlan = "replacement";
-      return postStatus === 201 ? { ...reply({ verdict_id: "saved", plan_id: "p2" }), status: 201 }
-        : { status: postStatus, json: () => ({ error: { message: "regra" } }) };
+      return postStatus === 201 ? { ...reply({ verdict_id: "saved", plan_id: "p2", price_source: source }), status: 201 }
+        : { status: postStatus, json: async () => ({ error: { message: "regra" } }) };
     }
-    if (path === "/v1/calibration/weekly") return { status: 500 };
+    if (path === "/v1/calibration/weekly") { weeklyCalls++; return { status: 500 }; }
     if (path === "/v1/fimathe/plans") return reply({ plans: [
       { plan_id: "sell", status: "active", side: "sell" }, { plan_id: buyPlan, status: "active", side: "buy" },
     ] });
@@ -185,7 +222,7 @@ const app = runInNewContext(code.replace(/^import .*;/, "") +
     }
     if (options.method === "PATCH") {
       patches.push(JSON.parse(options.body));
-      if (path === "/v1/verdicts/ver_trade") {
+      if (path.startsWith("/v1/verdicts/ver_trade") || path.startsWith("/v1/verdicts/ver_pending")) {
         verdictList = [{ ...verdictList[0], ...patches.at(-1) }];
         return reply(verdictList[0]);
       }
@@ -267,7 +304,7 @@ pipeline.trend.h4.bars_available = 299;
 app.decisionContext(pipeline);
 checkStep("opMacro", "Alinhado (aquec.)", "muted");
 assert.equal(get("macroHint").textContent, "EMA200 · requer 300 barras");
-assert.equal(get("opSummary").textContent, "4 de 5 critérios");
+assert.equal(get("opSummary").textContent, "3 de 4 critérios · T2 ≥ 1R");
 const dailyBadge = get("macro").firstChild.firstChild.children[1];
 assert.equal(dailyBadge.className, "badge muted");
 assert.equal(dailyBadge.textContent, "Alinhado · Alta (aquec.)");
@@ -277,25 +314,25 @@ checkStep("opMacro", "Alinhado (aquec.)", "muted");
 pipeline.trend.h4.bars_available = 300;
 app.decisionContext(pipeline);
 checkStep("opTarget", "✓ T2 ≥ 1R", "positive");
-assert.equal(get("opSummary").textContent, "5 de 5 critérios");
+assert.equal(get("opSummary").textContent, "4 de 4 critérios · T2 ≥ 1R");
 app.renderDossier({ data: pipeline });
 elapsedMs = 60000;
 app.countdown();
 checkStep("opSession", "! Atenção", "gold");
 assert.equal(get("pause").className, "gold");
-assert.equal(get("opSummary").textContent, "4 de 5 critérios");
+assert.equal(get("opSummary").textContent, "3 de 4 critérios · T2 ≥ 1R");
 elapsedMs = 0;
 app.renderDossier();
 pipeline.execution.estimated_r_t2 = 0.99;
 app.decisionContext(pipeline);
 checkStep("opTarget", "! T2 < 1R", "gold");
 assert.match(get("costHighlights").firstChild.firstChild.children[1].textContent, /T2 0.99$/);
-assert.equal(get("opSummary").textContent, "4 de 5 critérios");
+assert.equal(get("opSummary").textContent, "4 de 4 critérios · T2 < 1R");
 pipeline.execution.estimated_r_t2 = 1.25;
 app.decisionContext(pipeline);
 for (const id of ["opMacro", "opSession", "opTrigger"]) checkStep(id, "✓ OK", "positive");
 checkStep("opTarget", "✓ T2 ≥ 1R", "positive");
-assert.equal(get("opSummary").textContent, "5 de 5 critérios");
+assert.equal(get("opSummary").textContent, "4 de 4 critérios · T2 ≥ 1R");
 assert.equal(get("macroHint").textContent, "D1 a favor · H4 não contra");
 assert.equal(get("macro").firstChild.firstChild.children[1].textContent, "Alinhado · Alta");
 assert.equal(get("nySession").firstChild.children[1].textContent, "NY Overlap");
@@ -472,10 +509,10 @@ const answers = {
 };
 snapshot.fimathe.trigger.occurred = true;
 app.decisionContext(snapshot);
-const approved = { dossier_id: "d1", verdict_id: "v1", gate, answers, superseded_by: [] };
-for (const change of [{ dossier_id: "d2" }, { superseded_by: ["v2"] }]) {
+let approved = { dossier_id: "d1", verdict_id: "v1", gate, answers, superseded_by: [] };
+for (const change of [{ dossier_id: "d2" }, { verdict_id: "v0", superseded_by: ["v1"] }]) {
   verdictList = [{ ...approved, ...change }];
-  await app.loadVerdicts();
+  await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
   assert.equal(get("decision").dataset.tone, "amber");
   assert.equal(get("opJournalNote").textContent, "Sem registro no Diário");
 }
@@ -489,7 +526,7 @@ assert.equal(get("opJournalNote").textContent, "Veredito registrado");
 for (const [severity, status] of [["high", "! Alerta alto"], ["caution", "! Atenção"]]) {
   snapshot.management.alerts = [{ severity }];
   app.decisionContext(snapshot);
-  await app.loadVerdicts();
+  await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
   assert.equal(get("opJournalNote").textContent, "Veredito registrado");
   assert.equal(get("opJournal").textContent, status);
 }
@@ -513,6 +550,13 @@ for (const [severity, code, tone] of [
   assert.equal(get("decision").dataset.tone, tone);
   assert.equal(get("management").dataset.tone, tone);
   assert.equal(get("reasons").children.length, 1);
+  if (severity === "info") {
+    app.decisionContext(snapshot);
+    assert.equal(get("management").textContent, "Acompanhar · Pico de volume contra");
+    checkStep("opJournal", "Acompanhar · info", "positive");
+    assert.equal(get("managementHint").textContent, "Pico de volume contra");
+    assert.match(get("costHighlights").firstChild.firstChild.title, /gate não exige R:R mínimo/);
+  }
   delete snapshot.management.alerts;
   snapshot.management.reasons = [code];
   app.cards(snapshot);
@@ -530,18 +574,39 @@ for (const [price_source_is_fallback, market_open] of [[true, true], [false, fal
   app.decision(approved);
   assert.equal(get("decision").dataset.tone, "amber");
   assert.equal(get("signal").textContent, "Compra · Atenção");
-  assert.equal(get("reason").textContent, "");
+  assert.equal(get("reason").textContent, [!market_open && "Mercado fechado", price_source_is_fallback && "Nuvem Fallback"].filter(Boolean).join(" · "));
 }
 for (const state of ["no_cr", "armed"]) {
   snapshot.fimathe.state = state;
   app.decision();
   assert.equal(get("signal").textContent, "Aguardando gatilho");
-  assert.equal(get("reason").textContent, "");
+  assert.equal(get("reason").textContent, "Mercado fechado · Nuvem Fallback");
 }
 snapshot.fimathe.state = "buy_triggered";
 app.health(live);
 app.decision(approved);
 assert.equal(get("decision").dataset.tone, "green");
+for (const reopen of ["2026-12-13T23:00:00Z", "2026-07-06T22:00:00Z", "2026-03-08T22:00:00Z", "2026-11-01T23:00:00Z"]) {
+  const start = Date.parse(reopen);
+  for (const elapsed of [7, 47, 80]) {
+    fixedNow = start + elapsed * 60000;
+    snapshot.asof_utc = new Date(fixedNow).toISOString();
+    assert.equal(app.latestReopenMs(fixedNow), start);
+    for (const close of ["missing", reopen, new Date(start - 3600000).toISOString()]) {
+      snapshot.price.last_bar_close_utc = close;
+      app.decision(approved);
+      assert.match(get("reason").textContent, /Aguardando 1º M15 da reabertura/);
+    }
+    if (elapsed >= 15) {
+      snapshot.price.last_bar_close_utc = new Date(start + 900000).toISOString();
+      app.decision(approved);
+      assert.equal(get("decision").dataset.tone, "green");
+    }
+  }
+}
+fixedNow = undefined;
+snapshot.asof_utc = to;
+delete snapshot.price.last_bar_close_utc;
 get("interval").value = "off";
 get("filter").value = "enter";
 let finishFilter;
@@ -566,6 +631,10 @@ assert.equal(get("reason").textContent, "Erro ao consultar vereditos");
 get("filter").value = "all";
 get("filter").onchange();
 await tick();
+assert.equal(get("decision").dataset.tone, "amber");
+approved = { ...approved, verdict_id: "v2" };
+verdictList = [approved];
+await app.loadVerdicts();
 assert.equal(get("decision").dataset.tone, "green");
 for (const [object, field, value] of [
   [snapshot.fimathe.consumed, "late_flag", true],
@@ -582,7 +651,7 @@ for (const [object, field, value] of [
 }
 
 // datetime-local normaliza :00 e descarta os milissegundos exibidos.
-const verdict = { verdict_id: "v1", gate, closed_at: "2026-12-10T20:41:00.123Z" };
+const verdict = { verdict_id: "v_datetime", gate, closed_at: "2026-12-10T20:41:00.123Z" };
 Object.defineProperty(get("closed_at"), "value", {
   set(value) { this.normalized = value.replace(/:00$/, ""); },
   get() { return this.normalized; },
@@ -600,13 +669,55 @@ assert.equal(get("reason").textContent, "Erro ao consultar vereditos");
 assert.equal(get("opJournalNote").textContent, "Diário indisponível");
 testPlans = true;
 verdictStatus = 200;
+releaseHealth(reply(live));
+await tick();
+for (const id of ["news", "events"]) {
+  assert.equal(get(id).firstChild.className, "gold");
+  assert.equal(get(id).children.length, 2);
+}
+fixedNow = Date.parse("2026-12-10T20:45:05Z");
+get("interval").value = "close";
+get("interval").onchange();
+const priorDossier = currentDossier;
+currentDossier = { ...snapshot, price: { ...snapshot.price, last_bar_close_utc: to } };
+for (const delay of [20000, 20000, 20000, 900000, 20000]) {
+  await scheduled.resolve();
+  assert.equal(scheduled.delay, delay);
+}
+currentDossier.price.last_bar_close_utc = "missing";
+await scheduled.resolve();
+assert.equal(scheduled.delay, 20000);
+currentDossier.price.last_bar_close_utc = "2026-12-10T20:45:00Z";
+await scheduled.resolve();
+assert.equal(scheduled.delay, 900000);
+get("interval").value = "off";
+get("interval").onchange();
+currentDossier = priorDossier;
+fixedNow = undefined;
+app.weekly({ week: "2026-W50", horizon_h: 24, totals: { verdicts: 3, enter: 2, wait_retest: 0, pass: 1 },
+  warnings: ["multiple gate versions"], enter_all: { n: 2, n_t1: 1, n_t2: 2, status: "ok", status_t1: "inconclusive", status_t2: "ok" }, excluded: { pending: 2, unavailable: 1 },
+  manual_vs_mechanical: { by_target_label: {} }, opportunity_summary: {}, passes: { n: 1, n_t1: 1, n_t2: 0, status: "ok", status_t1: "ok", status_t2: "inconclusive" },
+  enter_by_probability: [], enter_by_target_label: {}, enter_by_volume_regime: {}, enter_by_volatility_regime: {} });
+assert.match(get("week").textContent, /2026-W50 · 07\/12–13\/12 UTC.*enter 2 · wait_retest 0 · pass 1/);
+assert.equal(get("pairSummary").children.at(-1).textContent, "multiple gate versions");
+assert.match(get("buckets").firstChild.children[2].firstChild, /n_t1=1/);
+assert.match(get("buckets").firstChild.children[5].firstChild, /T1 inconcl/);
+assert.match(get("buckets").children[1].children[5].firstChild, /T2 inconcl/);
+assert.match(get("buckets").children[1].children[5].title, /n=1 · n_t1=1 · n_t2=0/);
+assert.match(get("week").textContent, /pendentes 2 · indisponíveis 1/);
+assert.match(get("pairSummary").firstChild.textContent, /Simulação mecânica/);
+assert.match(get("pairSummary").children[1].textContent, /Executadas/);
 {
   const trade = structuredClone(snapshot);
   currentDossier = trade;
   const f = trade.fimathe;
   Object.assign(f, { state: "sell_triggered", side_resolved: "sell", marking: { plan_id: plan.plan_id } });
-  f.consumed.late_flag = true;
-  const open = { ...approved, dossier_id: "previous", verdict_id: "ver_trade", action: "enter",
+  f.trigger.occurred = true;
+  f.consumed = { late_flag: true, trigger_close_consumed_pct: 40, expansion1_consumed_pct: 75,
+    current_expansion1_consumed_pct: -71.28 };
+  trade.price = { bid: 104, ask: 104.5, spread: 0.5, last_close_m15: 100 };
+  trade.session = { liquidity_session: "ny_overlap", ny_daily_pause_in_minutes: 61 };
+  const open = { ...approved, plan_id: plan.plan_id, dossier_id: "previous", verdict_id: "ver_trade", action: "enter",
     executed: true, side: "sell", created_at: to, fill_price: 99, entry: 98, target_label: "T1",
     target: 90, stop: 110, closed_at: "missing", close_price: "missing", manual_result_r: "missing" };
   const beforeEntry = (reason = "Entrada atrasada") => {
@@ -615,27 +726,617 @@ verdictStatus = 200;
     assert.equal(drawnEntry, undefined);
   };
   verdictList = [];
-  await app.loadVerdicts();
+  await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
   await app.loadDossier();
   beforeEntry();
-  for (const change of [{ action: "pass" }, { side: "buy" }, { created_at: "missing" },
-    { created_at: "2026-12-10T20:41:06Z" }, { superseded_by: ["v2"] }, { executed: false }]) {
-    verdictList = [{ ...open, ...change }];
-    await app.loadVerdicts();
+  verdictList = [open];
+  openList = null;
+  await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
+  await tick();
+  beforeEntry("Posições abertas desatualizadas · Entrada atrasada");
+  openList = [];
+  await app.loadOpenVerdicts();
+  beforeEntry();
+  verdictList = [];
+  await app.loadVerdicts();
+  for (const plan_id of [undefined, "missing", "other"]) {
+    openList = [{ ...open, plan_id }];
+    if (!plan_id) delete openList[0].plan_id;
+    await app.loadOpenVerdicts();
+    beforeEntry();
+    assert.equal(get("orphanOpen").hidden, false);
+    assert.match(get("orphanOpen").firstChild.textContent, plan_id === "other" ? /plano other/ : /sem plano \/ manual/);
+    get("orphanOpen").firstChild.onclick();
+    await tick();
+    assert.equal(get("verdicts").open, true);
+    assert.match(get("selected").textContent, /ver_trade/);
+  }
+  openList = [{ ...open, plan_id: plan.plan_id }];
+  f.targets = [{ label: "T1", price: 91 }, { label: "T2", price: 80 }];
+  f.trigger.bar_open_utc = "2026-12-10T20:15:00Z";
+  f.trigger.bar = { o: 100, h: 101, l: 97, c: 98 };
+  f.state_detail.events = [1, 2].map(n => ({ type: "tp" + n + "_reached", time_utc: to }));
+  await app.loadOpenVerdicts();
+  assert.equal(drawnEntry, 99);
+  assert.equal(get("orphanOpen").hidden, true);
+  assert.equal(get("ruler").attrs["aria-label"], "Stop 110, Entrada 99, T1 90, T2 80, saída atual 104.5");
+  assert.equal(get("distances").textContent, "Base: entrada registrada (saída atual) · Alvo reg. T1 90 · plano T1 91 (tocado) · T2 24.5 (tocado)");
+  assert.deepEqual(get("reasons").children.map(el => el.textContent), ["T1 tocado · " + to, "T2 tocado · " + to]);
+  assert.equal(get("openActiveTrade").hidden, false);
+  get("openActiveTrade").onclick();
+  await tick();
+  assert.match(get("selected").textContent, /ver_trade/);
+  const detailTrade = { ...open, verdict_id: "ver_detail" };
+  openList = [detailTrade];
+  trade.price = { ...trade.price, bid: 89.5, ask: 90 };
+  await app.loadOpenVerdicts();
+  trade.price = { ...trade.price, bid: 104, ask: 104.5 };
+  await app.loadOpenVerdicts();
+  assert.match(get("reason").textContent, /Alvo observado anteriormente em 90/);
+  detailResponse = { ...detailTrade, close_price: 90 };
+  get("openActiveTrade").onclick();
+  await tick();
+  beforeEntry();
+  await app.loadOpenVerdicts();
+  beforeEntry("Posições abertas desatualizadas · Entrada atrasada");
+  detailResponse = undefined;
+  openList = [open];
+  const livePrice = trade.price;
+  for (const timing of [{ quote_time_utc: "2026-12-10T20:41:06Z" }, { quote_age_s: 2 }]) {
+    trade.price = { ...timing, bid: 111, ask: 112, last_close_m15: 89, last_bar_close_utc: "2026-12-10T20:30:00Z" };
+    await app.loadOpenVerdicts();
+    assert.match(get("reason").textContent, /Aguardando cotação ou M15 após a entrada/);
+    assert.doesNotMatch(get("reason").textContent, /Stop registrado|Alvo T1 atingido/);
+    assert.match(get("costSpread").firstChild.textContent, /Aguardando cotação/);
+    trade.price.last_bar_close_utc = "2026-12-10T20:45:00Z";
+    await app.loadOpenVerdicts();
+    assert.match(get("reason").textContent, /Alvo T1 atingido.*estimativa M15/);
+  }
+  trade.price = { bid: "missing", ask: "missing", last_close_m15: 112, last_bar_close_utc: "2026-12-10T20:30:00Z" };
+  await app.loadOpenVerdicts();
+  assert.match(get("reason").textContent, /Aguardando cotação ou M15 após a entrada/);
+  assert.doesNotMatch(get("reason").textContent, /Stop registrado ultrapassado/);
+  assert.match(get("costSpread").firstChild.textContent, /Aguardando cotação/);
+  trade.price.last_bar_close_utc = "2026-12-10T20:45:00Z";
+  await app.loadOpenVerdicts();
+  assert.match(get("reason").textContent, /Stop registrado ultrapassado.*estimativa M15/);
+  trade.price.last_close_m15 = 89;
+  await app.loadOpenVerdicts();
+  assert.match(get("reason").textContent, /Alvo T1 atingido.*estimativa M15/);
+  trade.price = { ...livePrice, ask: 90 };
+  await app.loadOpenVerdicts();
+  assert.match(get("reason").textContent, /Stop observado anteriormente em 112 \(estimativa M15\).*Alvo T1 atingido/);
+  trade.price = livePrice;
+  await app.loadOpenVerdicts();
+  assert.match(get("reason").textContent, /Stop observado anteriormente em 112/);
+  const originalSession = trade.session;
+  for (const pause of ["2026-12-10T22:00:00Z", "2026-07-06T21:00:00Z"]) {
+    fixedNow = Date.parse(pause) - 30000;
+    trade.asof_utc = new Date(fixedNow).toISOString();
+    trade.session = { liquidity_session: "ny_late", ny_daily_pause_in_minutes: 0, next_daily_pause_utc: pause };
+    app.countdown();
+    assert.match(get("reason").textContent, /Pausa 17h NY em < 1 min/);
+    fixedNow += 30000;
+    app.countdown();
+    checkStep("opSession", "! Em pausa", "negative");
+    assert.equal(get("decision").dataset.tone, "red");
+    fixedNow += 1234567;
+    trade.asof_utc = new Date(fixedNow).toISOString();
+    trade.session.next_daily_pause_utc = new Date(Date.parse(pause) + 86400000).toISOString();
+    await app.loadOpenVerdicts();
+    assert.match(get("reason").textContent, /Em pausa diária/);
+    app.decision(approved);
+    assert.equal(get("decision").dataset.tone, "red");
+    assert.match(get("reason").textContent, /Em pausa diária/);
+    fixedNow = Date.parse(pause) + 3600000;
+    app.countdown();
+    checkStep("opSession", "! Atualizar", "gold");
+    assert.equal(get("decision").dataset.tone, "amber");
+    assert.match(get("pause").textContent, /Sessão reaberta às 18h NY/);
+    assert.match(get("reason").textContent, /atualizar dados/);
+  }
+  for (const [friday, sunday] of [["2026-03-06T22:00Z", "2026-03-08T22:00Z"],
+    ["2026-10-30T21:00Z", "2026-11-01T23:00Z"]]) {
+    trade.asof_utc = new Date(Date.parse(friday) - 30000).toISOString();
+    trade.session = { liquidity_session: "ny_late", next_daily_pause_utc: friday };
+    for (fixedNow of [Date.parse(friday), Date.parse(friday) + 86400000, Date.parse(sunday) - 1]) {
+      app.countdown();
+      checkStep("opSession", "! Fechado", "negative");
+      assert.equal(get("decision").dataset.tone, "red");
+      assert.match(get("reason").textContent, /Mercado fechado — conferir posição aberta/);
+      assert.match(get("pause").textContent, /reabre dom 18h/);
+    }
+    fixedNow = Date.parse(friday);
+    delayNext("fimathe/plans/active")(reply({ plan: "missing" }));
+    await app.loadDossier();
+    assert.equal(app.activePlan, undefined);
+    assert.equal(get("signal").textContent, "Posição aberta · Mercado fechado");
+    assert.equal(get("decision").dataset.tone, "red");
+    assert.match(get("reason").textContent, /ver_trade .*Venda/);
+    assert.doesNotMatch(get("reason").textContent, /Entrada|Stop|T1/);
+    assert.equal(drawnEntry, undefined);
+    checkStep("opSession", "! Fechado", "negative");
+    const savedDossier = currentDossier;
+    currentDossier = undefined;
+    openList = Array.from({ length: 101 }, (_, i) => ({ ...open, verdict_id: "vw_" + i }));
+    await app.loadOpenVerdicts();
+    currentDossier = savedDossier;
+    delayNext("fimathe/plans/active")(reply({ plan: "missing" }));
+    await app.loadDossier();
+    assert.equal(get("signal").textContent, "Posição aberta · Mercado fechado");
+    assert.equal(get("decision").dataset.tone, "red");
+    assert.match(get("reason").textContent, /Lista de posições abertas parcial \(100\+\)/);
+    currentDossier = undefined;
+    await app.loadDossier();
+    assert.equal(get("signal").textContent, "Posição aberta · Mercado fechado");
+    assert.equal(get("decision").dataset.tone, "red");
+    checkStep("opSession", "! Fechado", "negative");
+    assert.match(get("reason").textContent, /Dossiê indisponível/);
+    assert.match(get("reason").textContent, /Lista de posições abertas parcial \(100\+\)/);
+    currentDossier = savedDossier;
+    openList = [open];
+    await app.loadOpenVerdicts();
+    await app.loadDossier();
+    fixedNow = Date.parse(sunday);
+    app.countdown();
+    checkStep("opSession", "! Atualizar", "gold");
+    trade.asof_utc = friday;
+    trade.session = { liquidity_session: "market_closed", ny_daily_pause_in_minutes: 0 };
+    app.countdown();
+    assert.match(get("pause").textContent, /Sessão reaberta/);
+  }
+  fixedNow = undefined;
+  trade.asof_utc = to;
+  trade.session = originalSession;
+  await app.loadDossier();
+  const lateList = delayNext("verdicts?limit=20&order=desc");
+  const pendingList = app.loadVerdicts();
+  openList = [];
+  await app.loadOpenVerdicts();
+  const count = openCalls;
+  const retryList = delayNext("verdicts?limit=20&order=desc");
+  lateList(reply({ verdicts: [open] }));
+  await tick();
+  assert.equal(get("rows").firstChild.children[3].firstChild, "enter · atualizando…");
+  assert.equal(deferred.has("/v1/verdicts?limit=20&order=desc"), false);
+  retryList(reply({ verdicts: [] }));
+  await pendingList;
+  beforeEntry();
+  assert.equal(openCalls, count);
+  verdictList = [open];
+  await app.loadVerdicts();
+  await tick();
+  assert.equal(openCalls, count + 1);
+  assert.equal(get("rows").firstChild.children[3].firstChild, "enter · atualizando…");
+  beforeEntry();
+  // R6-M1: list arrives open, open_only returns empty -> atualizando…, stays after retry, detail closes to fechada.
+  const r6m1 = { ...open, verdict_id: "ver_r6_m1" };
+  verdictList = [r6m1];
+  openList = [];
+  await app.loadVerdicts();
+  await tick();
+  assert.equal(get("rows").firstChild.children[3].firstChild, "enter · atualizando…");
+  detailResponse = { ...r6m1, manual_result_r: 0 };
+  await app.openDetail(r6m1.verdict_id);
+  assert.equal(get("rows").firstChild.children[3].firstChild, "enter · fechada");
+  assert.equal(get("rows").firstChild.children[6].firstChild, "0");
+  detailResponse = undefined;
+  const outdated = { ...open, verdict_id: "ver_delayed" };
+  const lateDetail = delayNext("verdicts/ver_delayed");
+  const pendingDetail = app.openDetail(outdated.verdict_id);
+  verdictList = [{ ...outdated, superseded_by: ["new_id"] }];
+  await app.loadVerdicts();
+  detailResponse = outdated;
+  lateDetail(reply(outdated));
+  await pendingDetail;
+  assert.equal(get("result").inert, true);
+  assert.equal(get("result").querySelector("button").disabled, true);
+  assert.match(get("resultStatus").textContent, /substituído por new_id/);
+  assert.equal(get("correctOpen").hidden, true);
+  assert.deepEqual(JSON.parse(get("json").textContent).superseded_by, ["new_id"]);
+  assert.match(get("resultStatus").textContent, /Detalhe desatualizado/);
+  detailResponse = undefined;
+  verdictList = [];
+  const other = { ...open, verdict_id: "ver_second" };
+  openList = [open, other, { ...open, verdict_id: "ver_manual", plan_id: "missing" }];
+  await app.loadOpenVerdicts();
+  assert.equal(get("orphanOpen").children.length, 2);
+  assert.match(get("orphanOpen").firstChild.firstChild.textContent, /Outra posição aberta neste plano · ver_second/);
+  assert.match(get("orphanOpen").children[1].textContent, /ver_manual.*sem plano/);
+  get("orphanOpen").firstChild.firstChild.onclick();
+  assert.match(get("opSummary").textContent, /ver_second/);
+  assert.equal(get("orphanOpen").firstChild.children[1].textContent, "Diário");
+  get("orphanOpen").firstChild.firstChild.onclick();
+  assert.match(get("opSummary").textContent, /ver_trade/);
+  const positions = openList;
+  openList = Array.from({ length: 100 }, (_, i) => ({ ...open, verdict_id: "v_" + i }));
+  await app.loadOpenVerdicts();
+  assert.doesNotMatch(get("reason").textContent, /Lista de posições abertas parcial/);
+  assert.equal(get("orphanOpen").children.length, 99);
+  openList.push({ ...open, verdict_id: "v_extra" });
+  await app.loadOpenVerdicts();
+  assert.equal(get("orphanOpen").children.length, 100);
+  assert.match(get("reason").textContent, /Lista de posições abertas parcial/);
+  assert.match(get("orphanOpen").firstChild.textContent, /limitada a 100/);
+  openList = positions;
+  await app.loadOpenVerdicts();
+  app.renderDossier();
+  assert.equal(get("orphanOpen").hidden, false);
+  assert.equal(get("orphanOpen").children.length, 3);
+  await app.loadDossier();
+  openList = null;
+  await app.loadOpenVerdicts();
+  assert.equal(get("orphanOpen").children.length, 2);
+  assert.equal(get("decision").dataset.tone, "amber");
+  get("closePlan").onclick();
+  const previousPosts = writes.length;
+  await get("confirmPlan").onclick();
+  assert.equal(writes.length, previousPosts);
+  assert.match(get("planStatus").textContent, /desatualizadas/);
+  openList = [open];
+  await get("confirmPlan").onclick();
+  assert.equal(writes.length, previousPosts);
+  assert.match(get("planStatus").textContent, /posições abertas mudaram/);
+  const releasePending = delayNext("verdicts?limit=20&order=desc");
+  const pendingBeforeStop = app.loadVerdicts();
+  trade.price.ask = 110.55;
+  await app.loadOpenVerdicts();
+  releasePending(reply({ verdicts: [{ ...open, executed: false }] }));
+  await pendingBeforeStop;
+  assert.equal(get("decision").dataset.tone, "red");
+  assert.match(get("reason").textContent, /Stop registrado ultrapassado/);
+  checkStep("opJournal", "! Stop ultrapassado", "negative");
+  assert.equal(get("managementHint").textContent, "Conferir posição e registrar fechamento no Diário");
+  assert.equal(get("management").textContent, "Stop ultrapassado · Conferir");
+  assert.equal(get("management").dataset.tone, "red");
+  trade.price.ask = 90;
+  await app.loadOpenVerdicts();
+  assert.equal(get("decision").dataset.tone, "amber");
+  assert.match(get("reason").textContent, /Stop observado anteriormente em 110.55/);
+  assert.match(get("reason").textContent, /Alvo T1 atingido/);
+  checkStep("opJournal", "! Alvo atingido", "gold");
+  assert.equal(get("managementHint").textContent, "Alvo T1 atingido · conferir saída no Diário");
+  assert.equal(get("management").textContent, "Alvo T1 atingido · Conferir");
+  assert.equal(get("management").dataset.tone, "amber");
+  const priorManagement = trade.management;
+  trade.management = { ...priorManagement, alerts: [{ severity: "caution", code: "returned_inside_zn" }] };
+  await app.loadOpenVerdicts();
+  checkStep("opJournal", "! Alvo atingido", "gold");
+  assert.match(get("managementHint").textContent, /conferir saída no Diário \(.+\)/);
+  trade.management = { ...priorManagement, alerts: [{ severity: "high", code: "critical" }] };
+  await app.loadOpenVerdicts();
+  checkStep("opJournal", "! Alerta alto", "negative");
+  assert.equal(get("managementHint").textContent, "Revisar posição");
+  assert.equal(get("management").textContent, "Alerta de gestão");
+  assert.equal(get("management").dataset.tone, "red");
+  trade.management = priorManagement;
+  trade.price.ask = 104.5;
+  openList = [{ ...open, target_label: "other", target: 88 }];
+  await app.loadOpenVerdicts();
+  assert.match(get("ruler").attrs["aria-label"], /Entrada 99, T1 91, Alvo 88, T2 80/);
+  assert.match(get("distances").textContent, /Alvo reg. 88/);
+  const targets = f.targets;
+  f.targets = [targets[1]];
+  openList = [{ ...open, target_label: "T2", target: 80 }];
+  await app.loadOpenVerdicts();
+  assert.match(get("ruler").attrs["aria-label"], /Entrada 99, T2 80/);
+  assert.doesNotMatch(get("distances").textContent, /T1 —/);
+  assert.doesNotMatch(get("distances").textContent, /Régua indisponível/);
+  f.targets = targets;
+  openList = [{ ...open, target_label: "T2", target: 80, fill_price: 89 }];
+  await app.loadOpenVerdicts();
+  assert.match(get("ruler").attrs["aria-label"], /Entrada 89, T2 80/);
+  trade.price.ask = 80;
+  await app.loadOpenVerdicts();
+  assert.equal(get("decision").dataset.tone, "amber");
+  checkStep("opJournal", "! Alvo atingido", "gold");
+  assert.equal(get("managementHint").textContent, "Alvo T2 atingido · conferir saída no Diário");
+  assert.equal(get("management").textContent, "Alvo T2 atingido · Conferir");
+  assert.equal(get("management").dataset.tone, "amber");
+  trade.price.ask = 104.5;
+  openList = [open];
+  await app.loadOpenVerdicts();
+  assert.match(get("reason").textContent, /Stop observado anteriormente em 110.55/);
+  const cleanTrade = { ...open, verdict_id: "ver_clean" };
+  openList = [cleanTrade];
+  await app.loadOpenVerdicts();
+  assert.equal(get("decision").dataset.tone, "green");
+  assert.doesNotMatch(get("reason").textContent, /observado anteriormente/);
+  openList = [open];
+  await app.loadOpenVerdicts();
+  assert.match(get("planWarning").textContent, /operação aberta ver_trade continuará pendente/);
+  app.health({ ...live, price_source_is_fallback: true });
+  app.showPlan({ previous: plan.plan_id, body: { side: "sell" } });
+  assert.match(get("planWarning").textContent, /operação aberta ver_trade.*já tem gatilho.*fonte fallback/);
+  get("cancelPlan").onclick();
+  app.health(live);
+  trade.calendar.news_risk.reasons = ["no matching High/Medium USD/other-currency rule"];
+  trade.calendar.next_high_impact.title = "USD · CPI";
+  const ask = trade.price.ask;
+  delete trade.price.ask;
+  await app.loadDossier();
+  assert.equal(get("event").textContent, "Próximo USD: USD · CPI");
+  assert.match(get("distances").textContent, /fech. M15.*T1 90 /);
+  assert.equal(get("bodySource").textContent, "Vela do gatilho M15 · 2026-12-10T20:30:00.000Z");
+  for (const [reason, score, label] of [
+    ["High USD within [-15,30] min (m=2)", 5, /USD · evento de impacto alto na janela de risco/],
+    ["High USD behind in [-60,-15) min (m=-20)", 4, /alto recente/],
+    ["High EUR within score-5 window [-15,30] min (m=2)", 4, /EUR · evento de impacto alto/],
+    ["Medium USD ahead in (30,240] min (m=40)", 2, /médio próximo/],
+  ]) {
+    trade.calendar.news_risk = { score_1_5: score, reasons: [reason] };
+    app.cards(trade);
+    assert.match(get("riskReason").textContent, label);
+  }
+  trade.calendar.news_risk = { score_1_5: "missing", reasons: ["calendar snapshot unavailable at asof", "calendar source is stale"] };
+  trade.calendar.next_high_impact.minutes_until = 12;
+  trade.management.next_event_minutes = 25;
+  app.cards(trade);
+  assert.equal(get("riskReason").textContent, "Calendário indisponível neste instante · Fonte do calendário desatualizada");
+  assert.equal(get("event").textContent, "Próximo USD: USD · CPI");
+  assert.equal(get("countdown").textContent, "em 12 min");
+  delete trade.calendar.next_high_impact.minutes_until;
+  delete trade.management.next_event_minutes;
+  trade.calendar.news_risk = { score_1_5: 1, reasons: ["no matching High/Medium USD/other-currency rule"] };
+  app.cards(trade);
+  assert.equal(get("riskReason").textContent, "");
+  trade.price.ask = ask;
+  openList = undefined;
+  verdictList = [{ ...open, action: "pass", plan_id: plan.plan_id }];
+  await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
+  assert.equal(get("opJournalNote").textContent, "Decisão anterior · pass (ver_trade)");
+  assert.match(get("distances").textContent, /^Plano M15 .*\(tocado\)/);
+  delete f.state_detail.events;
+  delete f.trigger.bar;
+  f.targets = [];
+  for (const change of [{ action: "pass" }, { superseded_by: ["v2"] }, { executed: false }]) {
+    verdictList = [{ ...open, ...change,
+      ...(change.executed === false ? { fill_price: "missing", entry: 99 } : {}),
+      verdict_id: change.superseded_by ? "ver_old" : change.executed === false ? "ver_pending" : open.verdict_id }];
+    await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
     beforeEntry();
   }
+  formatPrice = charts.price;
+  const resultValues = () => ["executed", "fill_price", "close_price", "closed_at", "manual_result_r"]
+    .map(name => get(name).value);
+  for (const [side, dir] of [["buy", 1], ["sell", -1]]) {
+    app.showDetail({ ...open, side, stop: 100 - dir * 10, close_price: 99 });
+    assert.equal(get("resultPreview").textContent, "R calculado pela saída: 0,00R (US$ 0,00 em 0,01 lote) · base: entrada real");
+    get("fill_price").value = "100";
+    get("manual_result_r").value = "3";
+    for (const [delta, label, tone] of [
+      [5, "+0,50R (+US$ 5,00", "positive"], [-5, "-0,50R (-US$ 5,00", "negative"],
+      [0, "0,00R (US$ 0,00", ""], [-0.001, "0,00R (US$ 0,00", ""],
+    ]) {
+      get("close_price").value = String(100 + dir * delta);
+      const before = resultValues();
+      get("result").oninput();
+      assert.deepEqual(resultValues(), before);
+      assert.equal(get("resultPreview").textContent, "R calculado pela saída: " + label + " em 0,01 lote) · base: entrada real · difere do R manual");
+      assert.equal(get("resultPreview").className, tone);
+    }
+    get("close_price").value = "";
+    get("result").oninput();
+    assert.equal(get("resultPreview").textContent, "");
+    get("fill_price").value = "";
+    get("close_price").value = "99";
+    get("result").oninput();
+    assert.match(get("resultPreview").textContent, /: 0,00R/);
+    get("dismiss").onclick();
+    assert.equal(get("resultPreview").textContent, "");
+  }
+  app.showDetail({ ...open, fill_price: "missing", close_price: 98, manual_result_r: 0.1 });
+  assert.match(get("resultPreview").textContent, /base: entrada de referência · difere do R manual/);
+  formatPrice = String;
+  app.showDetail(open);
+  get("executed").value = "false";
+  await get("result").onsubmit({ preventDefault() {} });
+  assert.equal(get("resultStatus").textContent, "Marque Executado = Sim para manter preços ou resultado.");
+  app.showDetail({ ...open, superseded_by: ["new"] });
+  assert.ok(get("result").inert && get("result").querySelector("button").disabled);
+  assert.match(get("resultStatus").textContent, /substituído por new/);
   app.showDetail(verdictList[0]);
+  assert.ok(!get("result").inert && !get("result").querySelector("button").disabled);
+  assert.equal(get("rows").firstChild.children[3].firstChild, "enter · pendente");
+  get("fill_price").value = "100";
+  await get("result").onsubmit({ preventDefault() {} });
+  assert.match(get("resultStatus").textContent, /Marque Executado/);
+  app.showDetail(verdictList[0]);
+  const weeklyBefore = weeklyCalls;
+  get("weekly").open = true;
   get("executed").value = "true";
   await get("result").onsubmit({ preventDefault() {} });
+  assert.equal(weeklyCalls, weeklyBefore + 1);
+  get("weekly").open = false;
+  assert.equal(get("rows").firstChild.children[3].firstChild, "enter · aberta");
   assert.equal(get("signal").textContent, "Em operação · Venda");
+  assert.equal(get("opJournalNote").textContent, "Em operação · ver_pending");
+  verdictList = [open];
+  await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
   assert.equal(get("opJournalNote").textContent, "Em operação · ver_trade");
   assert.equal(get("origin").textContent, "Fatos do dossiê M15");
   assert.equal(get("checks").children.find(li => li.title === "late_no").children.at(-1).textContent, "Não");
   assert.equal(drawnEntry, 99);
-  const facts = "ver_trade · Entrada 99 · T1 90 · Stop 110";
+  assert.equal(get("opSummary").textContent, "Em operação · ver_trade");
+  checkStep("opTrigger", "Posição aberta", "muted");
+  assert.equal(get("delayHint").textContent, "Apenas novas entradas · limite ≤ 50%");
+  assert.equal(get("delayMeter").children.length, 7);
+  const readings = rows => rows.map(row => row.children.map(cell => cell.textContent));
+  const tiles = () => get("costHighlights").firstChild.children;
+  const distances = () => readings(get("costSpread").children);
+  assert.deepEqual(readings(get("delay").firstChild.children), [
+    ["Fechamento", "40%"], ["Máximo", "! 75%"], ["Último M15", "-71,28%"],
+  ]);
+  elapsedMs = 60000;
+  app.countdown();
+  checkStep("opSession", "! Atenção", "gold");
+  assert.equal(get("opSummary").textContent, "Em operação · ver_trade");
+  assert.equal(get("interval").value, "off");
+  for (const remaining of [45, 16, 15, 12, 0]) {
+    elapsedMs = (61 - remaining) * 60000;
+    timerTick();
+    const urgent = remaining > 0 && remaining <= 15;
+    checkStep("opSession", !remaining ? "! Em pausa" : urgent ? "! Encerrar < 17h" : "! Atenção",
+      remaining <= 15 ? "negative" : "gold");
+    if (!remaining) {
+      assert.match(get("reason").textContent, /Em pausa diária/);
+      assert.equal(get("decision").dataset.tone, "red");
+      continue;
+    }
+    assert.equal(get("decision").dataset.tone, urgent ? "red" : "amber");
+    const action = urgent ? "encerrar antes da pausa" : "preparar encerramento";
+    assert.ok(get("reason").textContent.includes("Pausa 17h NY em " + remaining + " min — " + action));
+  }
+  elapsedMs = 0;
+  trade.session.liquidity_session = "market_closed";
+  await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
+  app.countdown();
+  assert.equal(get("opSummary").textContent, "Em operação · Fechado");
+  trade.session.liquidity_session = "ny_overlap";
+
+  formatPrice = charts.price;
+  const delayedPage = delayNext("verdicts?open_only=true&limit=101&order=desc");
+  const pendingPage = app.loadOpenVerdicts();
+  trade.price.ask = 104;
+  openList = [{ ...open, fill_price: 107 }];
+  await app.openDetail(open.verdict_id);
+  checkStep("opTarget", "+1,00R", "positive");
+  const refreshPage = delayNext("verdicts?open_only=true&limit=101&order=desc");
+  delayedPage(reply({ verdicts: [{ ...open, fill_price: "missing" }] }));
+  await tick();
+  checkStep("opTarget", "+1,00R", "positive");
+  refreshPage(reply({ verdicts: openList }));
+  await pendingPage;
+  checkStep("opTarget", "+1,00R", "positive");
+  // R6-A1 Repro 1: detail started first (fill_price=107), open_only started later (fill_price=missing).
+  const r6Repro1 = { ...open, verdict_id: "ver_r6_1", fill_price: "missing" };
+  openList = [r6Repro1];
+  await app.loadOpenVerdicts();
+  const r6Detail = delayNext("verdicts/ver_r6_1");
+  const r6DetailPromise = app.openDetail(r6Repro1.verdict_id);
+  const r6Open = delayNext("verdicts?open_only=true&limit=101&order=desc");
+  const r6OpenPromise = app.loadOpenVerdicts();
+  r6Detail(reply({ ...r6Repro1, fill_price: 107 }));
+  await r6DetailPromise;
+  checkStep("opTarget", "+1,00R", "positive");
+  const r6Refresh = delayNext("verdicts?open_only=true&limit=101&order=desc");
+  r6Open(reply({ verdicts: [r6Repro1] }));
+  await tick();
+  checkStep("opTarget", "+1,00R", "positive");
+  r6Refresh(reply({ verdicts: [{ ...r6Repro1, fill_price: 107 }] }));
+  await r6OpenPromise;
+  checkStep("opTarget", "+1,00R", "positive");
+  // R6-A1 Repro 2: open_only confirms executed=true + fill_price=107 + stop breach; later detail returns executed=false.
+  trade.price.ask = 111;
+  const r6Repro2 = { ...open, verdict_id: "ver_r6_2", fill_price: 107, stop: 110 };
+  openList = [r6Repro2];
+  await app.loadOpenVerdicts();
+  assert.equal(get("decision").dataset.tone, "red");
+  assert.match(get("reason").textContent, /Stop registrado ultrapassado/);
+  checkStep("opTarget", "-1,33R", "negative");
+  const r6Repro2Refresh = delayNext("verdicts?open_only=true&limit=101&order=desc");
+  detailResponse = { ...r6Repro2, executed: false, fill_price: "missing" };
+  await app.openDetail(r6Repro2.verdict_id);
+  r6Repro2Refresh(reply({ verdicts: [r6Repro2] }));
+  await tick();
+  assert.equal(get("signal").textContent, "Em operação · Venda");
+  assert.equal(get("decision").dataset.tone, "red");
+  assert.match(get("reason").textContent, /Stop registrado ultrapassado/);
+  checkStep("opTarget", "-1,33R", "negative");
+  // R6-A1 Repro 2b: executed=true without fill_price, later partial detail returns executed=false.
+  const r6Repro2b = { ...open, verdict_id: "ver_r6_2b", fill_price: "missing" };
+  openList = [r6Repro2b];
+  await app.loadOpenVerdicts();
+  const r6CallsBefore = openCalls;
+  detailResponse = { ...r6Repro2b, executed: false };
+  await app.openDetail(r6Repro2b.verdict_id);
+  await tick();
+  assert.equal(get("signal").textContent, "Em operação · Venda");
+  assert.equal(openCalls, r6CallsBefore + 1);
+  // R6-M2: sync open detail & correctForm when fill_price arrives, preserve local edit, lock on inverse supersedes.
+  const r6Edit = { ...open, verdict_id: "ver_r6_edit", fill_price: "missing" };
+  detailResponse = r6Edit;
+  openList = [r6Edit];
+  await app.loadOpenVerdicts();
+  await app.openDetail(r6Edit.verdict_id);
+  get("manual_result_r").value = "1.5";
+  get("correctOpen").onclick();
+  assert.equal(get("correctFillWrap").hidden, true);
+  openList = [{ ...r6Edit, fill_price: 107 }];
+  await app.loadOpenVerdicts();
+  assert.equal(get("manual_result_r").value, "1.5");
+  assert.equal(get("correctFillWrap").hidden, false);
+  assert.equal(get("correctFillValue").textContent, "107,00");
+  assert.match(get("resultStatus").textContent, /Entrada real atualizada para 107,00/);
+  get("correctNotes").value = "Correção com fill";
+  const r6WritesBefore = writes.length;
+  await get("correctForm").onsubmit({ preventDefault() {} });
+  assert.equal(writes.length, r6WritesBefore + 1);
+  assert.equal(writes.pop().body.fill_price, 107);
+  const r6Sub = { ...open, verdict_id: "ver_r6_sub" };
+  detailResponse = r6Sub;
+  openList = [r6Sub];
+  await app.loadOpenVerdicts();
+  await app.openDetail(r6Sub.verdict_id);
+  assert.equal(get("result").inert, false);
+  openList = [{ ...open, verdict_id: "ver_r6_succ", supersedes: "ver_r6_sub" }];
+  await app.loadOpenVerdicts();
+  assert.equal(get("result").inert, true);
+  assert.equal(get("correctOpen").hidden, true);
+  assert.match(get("resultStatus").textContent, /substituído por ver_r6_succ/);
+  detailResponse = undefined;
+  openList = undefined;
+  trade.price.ask = 104.5;
+  await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
+  checkStep("opTarget", "-0,50R", "gold");
+  assert.deepEqual(readings(tiles()), [["PnL atual · 0,01", "-US$ 5,50"], ["Risco orig. · 0,01", "US$ 11,00"]]);
+  assert.match(tiles()[0].title, /Saída atual \(Ask\)/);
+  assert.equal(tiles()[0].children[1].className, "negative");
+  assert.deepEqual(distances(), [["Alvo real", "T1 0,82R · falta 14,50"], ["Até stop · spread", "5,50 · 0,50"]]);
+  for (const [ask, amount, result, tone] of [
+    [99, "US$ 0,00", "0,00R", "muted"], [99.004, "US$ 0,00", "0,00R", "muted"],
+    [99.01, "-US$ 0,01", "0,00R", "muted"], [110, "-US$ 11,00", "-1,00R", "negative"],
+    [121, "-US$ 22,00", "-2,00R", "negative"],
+  ]) {
+    app.decisionContext({ ...trade, price: { bid: ask - 0.5, ask, spread: 0.5 } });
+    checkStep("opTarget", result, tone);
+    assert.equal(tiles()[0].children[1].textContent, amount);
+    if (ask >= 110) assert.equal(distances()[1][1], "atingido · 0,50");
+  }
+  app.decisionContext({ ...trade, price: { last_close_m15: 88 } });
+  assert.deepEqual(readings(tiles())[0], ["PnL M15 · 0,01", "+US$ 11,00"]);
+  assert.match(tiles()[0].title, /sem cotação ao vivo/);
+  checkStep("opTarget", "+1,00R", "positive");
+  const incomplete = { ...open, stop: "missing", target: "missing" };
+  app.decisionContext({ ...trade, price: {} }, incomplete);
+  checkStep("opTarget", "Posição aberta", "muted");
+  assert.deepEqual(readings(tiles()), [["PnL M15 · 0,01", "—"], ["Risco orig. · 0,01", "—"]]);
+  assert.deepEqual(distances(), [["Alvo real", "—"], ["Até stop · spread", "— · —"]]);
+  app.decisionContext({ ...trade, fimathe: { ...f, stop_suggestion: { price: 110 } } }, incomplete);
+  checkStep("opTarget", "-0,50R", "gold");
+  app.decisionContext(trade, { ...open, stop: 98 });
+  checkStep("opTarget", "Posição aberta", "muted");
+  assert.equal(distances()[0][1], "T1 · falta 14,50");
+  formatPrice = String;
+  for (const [warning, label] of [["quote_missing_or_stale", "Sem cotação"], ["bar_gaps_m15", "Lacunas M15"],
+    ["closed", "Mercado fechado"], ["fallback", "Nuvem Fallback"]]) {
+    app.health({ ...live, market_open: warning !== "closed", price_source_is_fallback: warning === "fallback" });
+    trade.data_quality.warnings = [warning];
+    f.consumed.late_flag = false;
+    for (const position of [undefined, open]) {
+      app.decision(approved, position);
+      assert.equal(get("decision").dataset.tone, "amber");
+      assert.ok(get("reason").textContent.includes(label));
+      if (position) assert.equal(get("signal").textContent, "Em operação · Venda");
+    }
+  }
+  app.health(live);
+  f.consumed.late_flag = true;
+  trade.data_quality.warnings = [];
+  const facts = "Stop observado anteriormente em 110.55 — conferir posição · ver_trade · Entrada 99 · T1 90 · Stop 110";
   trade.volume.volume_regime = "low";
   await app.loadDossier();
-  assert.equal(get("decision").dataset.tone, "green");
+  assert.equal(get("decision").dataset.tone, "amber");
   assert.equal(get("reason").textContent, facts);
   assert.equal(drawnEntry, 99);
   for (const [object, key, value, tone, warning] of [
@@ -651,48 +1352,76 @@ verdictStatus = 200;
   ]) {
     const old = object[key];
     object[key] = value;
-    await app.loadVerdicts();
+    await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
     assert.equal(get("decision").dataset.tone, tone);
     assert.equal(get("reason").textContent, warning + " · " + facts);
+    if (key === "invalidated") {
+      assert.equal(get("management").textContent, "Plano invalidado · Conferir posição");
+      checkStep("opTrigger", "✕ Invalidado", "negative");
+      assert.match(get("managementHint").textContent, /Conferir posição aberta/);
+    }
     object[key] = old;
   }
   trade.volume.volume_regime = "normal";
-  for (const [object, key, value] of [[plan, "status", "closed"], [plan, "created_at", "missing"],
+  for (const [object, key, value] of [[plan, "status", "closed"],
     [f.marking, "plan_id", "other"], [trade.management, "reasons", ["plan_not_active"]]]) {
     const old = object[key];
     object[key] = value;
-    await app.loadVerdicts();
+    await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
     beforeEntry(key === "reasons" ? "Entrada atrasada · plan_not_active" : undefined);
     object[key] = old;
   }
   plan.side = "buy";
-  verdictList = [{ ...open, side: "buy", fill_price: "missing", target_label: "missing", stop: "missing" }, approved];
-  await app.loadVerdicts();
+  verdictList = [{ ...open, verdict_id: "ver_buy_nofill", side: "buy", fill_price: "missing", target_label: "missing", stop: "missing" }, approved];
+  await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
   assert.equal(get("signal").textContent, "Em operação · Compra");
-  assert.equal(get("reason").textContent, "ver_trade · Entrada 98 · Alvo 90");
+  assert.equal(get("reason").textContent, "Alvo atingido — conferir posição · ver_buy_nofill · Entrada 98 · Alvo 90");
   assert.equal(get("origin").textContent, approved.verdict_id);
   assert.equal(drawnEntry, 98);
+  formatPrice = charts.price;
+  verdictList = [{ ...open, verdict_id: "ver_buy_other", side: "buy", fill_price: "missing", target_label: "other", target: 104, stop: 95 }];
+  await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
+  assert.equal(get("reason").textContent, "Alvo atingido — conferir posição · ver_buy_other · Entrada 98,00 · Alvo 104,00 · Stop 95,00");
+  checkStep("opTarget", "+2,00R", "positive");
+  assert.deepEqual(readings(tiles()), [["PnL atual · 0,01", "+US$ 6,00"], ["Risco orig. · 0,01", "US$ 3,00"]]);
+  assert.match(tiles()[0].title, /Saída atual \(Bid\)/);
+  assert.equal(tiles()[0].children[1].className, "positive");
+  assert.deepEqual(distances(), [["Alvo real", "Alvo 2,00R · atingido"], ["Até stop · spread", "9,00 · 0,50"]]);
+  formatPrice = String;
   plan.side = "sell";
   get("filter").value = "enter";
   filteredResponse = reply({ verdicts: [{ ...open, superseded_by: ["v2"] }] });
   verdictList = [open];
   get("filter").onchange();
   await tick();
-  beforeEntry();
+  beforeEntry("Posições abertas desatualizadas · Entrada atrasada");
   get("filter").value = "all";
   for (const [name, value] of [["closed_at", "2026-12-10T18:15"], ["close_price", 101], ["manual_result_r", 0]]) {
-    verdictList = [open];
-    await app.loadVerdicts();
+    const closing = { ...open, verdict_id: "ver_trade_" + name };
+    verdictList = [closing];
+    await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
     assert.equal(drawnEntry, 99);
-    app.showDetail(open);
+    app.showDetail(closing);
     get(name).value = String(value);
-    get(name).valueAsNumber = value;
     await get("result").onsubmit({ preventDefault() {} });
     assert.ok(Object.hasOwn(patches.at(-1), name));
+    openList = [closing];
+    const calls = openCalls;
+    await app.loadOpenVerdicts();
+    assert.equal(openCalls, calls + 2);
+    assert.equal(drawnEntry, undefined);
+    openList = undefined;
+    await app.loadOpenVerdicts();
+    assert.equal(get("rows").firstChild.children[3].firstChild, "enter · fechada");
+    assert.equal(get("opSummary").textContent, "2 de 4 critérios");
+    checkStep("opTrigger", "! Atrasado (extremo)", "gold");
+    assert.equal(get("delayHint").textContent, "Expansão 1 · limite ≤ 50%");
+    assert.deepEqual(tiles().map(tile => tile.firstChild.textContent), ["R estimado", "Risco agora · 0,01"]);
+    assert.equal(get("costSpread").firstChild.firstChild.textContent, "Spread atual");
     beforeEntry();
   }
-  verdictList = [open];
-  await app.loadVerdicts();
+  verdictList = [{ ...open, verdict_id: "ver_manual_check" }];
+  await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
   get("manual").onsubmit({ preventDefault() {}, target: get("manual") });
   await tick();
   beforeEntry();
@@ -701,7 +1430,7 @@ verdictStatus = 200;
   verdictList = [approved];
   get("auto").onclick();
   await tick();
-  await app.loadVerdicts();
+  await Promise.all([app.loadVerdicts(), app.loadOpenVerdicts()]);
 }
 await get("savePlan").onclick();
 assert.match(get("planWarning").textContent, /^Salvar Compra .*Substituirá p1/);
@@ -715,9 +1444,11 @@ assert.match(get("planWarning").textContent, /Substituirá replacement/);
 postStatus = 201;
 snapshot.fimathe.marking.plan_id = "p2";
 await get("confirmPlan").onclick();
+assert.match(get("planStatus").textContent, new RegExp("fonte: " + source));
 assert.equal(writes[0].path, "/v1/fimathe/plans");
 assert.equal(writes[0].body.cr_low, 95);
 assert.equal(writes[0].body.expected_active_plan_id, "replacement");
+assert.deepEqual(writes[0].body.expected_open_verdict_ids, []);
 assert.equal(get("closePlan").hidden, false);
 assert.equal(get("closeControls").hidden, true);
 get("closeReason").value = "manual";
@@ -733,8 +1464,51 @@ assert.equal(get("planConfirm").hidden, false);
 assert.equal(get("closeControls").hidden, false);
 assert.equal(writes.length, 1);
 assert.equal(get("planWarning").textContent, "Fechar plano p2 · tp1?");
+{
+  const resume = delayNext("verdicts?open_only=true&limit=101&order=desc");
+  const confirming = get("confirmPlan").onclick();
+  const original = { ...approved, verdict_id: "ver_correct", side: "buy", action: "enter",
+    entry: 100, stop: 90, target: 105, target_label: "T1", executed: true, override: false,
+    notes: "inicial", fill_price: 101, close_price: 103, plan_id: "p2" };
+  app.showDetail(original);
+  assert.equal(get("correctOpen").hidden, false);
+  get("correctOpen").onclick();
+  assert.equal(get("correctForm").hidden, false);
+  assert.equal(get("correctFillWrap").hidden, false);
+  assert.equal(get("correctKeepFill").checked, true);
+  get("correctExecuted").value = "false";
+  get("correctExecuted").onchange();
+  assert.ok(get("correctFillWrap").hidden && !get("correctKeepFill").checked);
+  get("correctExecuted").value = "true";
+  get("correctExecuted").onchange();
+  assert.ok(!get("correctFillWrap").hidden && get("correctKeepFill").checked);
+  get("correctNotes").value = "saída indevida";
+  get("correctExecuted").value = "true";
+  await get("correctForm").onsubmit({ preventDefault() {} });
+  const correction = writes.pop().body;
+  assert.deepEqual(correction, { dossier_id: original.dossier_id, side: "buy", answers, gate,
+    entry: 100, stop: 90, target: 105, target_label: "T1", override: false,
+    executed: true, fill_price: 101, supersedes: "ver_correct", notes: "[Correção de ver_correct] saída indevida\ninicial" });
+  assert.match(get("resultStatus").textContent, /Correção registrada · saved .*ver_correct/);
+  app.showDetail({ ...original, verdict_id: "ver_discard" });
+  get("correctOpen").onclick();
+  get("correctKeepFill").checked = false;
+  get("correctNotes").value = "descartar entrada";
+  await get("correctForm").onsubmit({ preventDefault() {} });
+  assert.equal("fill_price" in writes.pop().body, false);
+  assert.ok(get("correctFillWrap").hidden && !get("correctKeepFill").checked);
+  resume(reply({ verdicts: [] }));
+  await confirming;
+  assert.equal(writes.length, 1);
+  assert.match(get("planStatus").textContent, /posições abertas mudaram/);
+  const conflict = delayNext("fimathe/plans/p2/close");
+  conflict({ status: 409, json: async () => ({ error: { code: "open_verdicts_changed" } }) });
+  await get("confirmPlan").onclick();
+  assert.match(get("planStatus").textContent, /posições abertas mudaram/);
+  assert.equal(get("planConfirm").hidden, false);
+}
 await get("confirmPlan").onclick();
-assert.deepEqual(writes[1], { path: "/v1/fimathe/plans/p2/close", body: { reason: "tp1" } });
+assert.deepEqual(writes[1], { path: "/v1/fimathe/plans/p2/close", body: { reason: "tp1", expected_open_verdict_ids: [] } });
 
 const submit = () => get("record").onsubmit({ preventDefault() {} });
 get("targetLabel").value = "T1";
@@ -742,11 +1516,18 @@ get("notes").value = "";
 snapshot.fimathe.reference_entry = { price: 100 };
 snapshot.fimathe.stop_suggestion = { price: 90 };
 snapshot.fimathe.targets = [{ label: "T1", price: 110 }];
-currentDossier = { ...snapshot, dossier_id: "d2" };
+currentDossier = { ...snapshot, dossier_id: "d2", price: { ...snapshot.price, last_bar_close_utc: to } };
 await get("prepare").onclick();
 assert.match(persisted.at(-1), /persist=true&plan_id=p2/);
 assert.equal(app.activePlan, plan);
 assert.equal(get("reviewWarning").hidden, false);
+assert.match(get("snapshot").textContent, /last_bar_close_utc/);
+assert.equal(get("targetLabel").value, "T1");
+const frozen = ["pause", "countdown"].map(id => get(id).textContent);
+elapsedMs = 3600000;
+timerTick();
+assert.deepEqual(["pause", "countdown"].map(id => get(id).textContent), frozen);
+elapsedMs = 0;
 assert.equal(get("refresh").disabled, true);
 for (const [name, value] of Object.entries({
   action: "enter", cr_valid: "yes", closed_beyond_zn: "yes", with_50_context: "yes", late: "no", news_risk: "3",
@@ -757,6 +1538,39 @@ for (const [name, value] of Object.entries({
 await submit();
 assert.equal(writes.length, 2);
 get("review").checked = true;
+const checkPreview = (pattern, disabled = true) => {
+  get("record").oninput();
+  assert.equal(get("submitRecord").disabled, disabled);
+  assert.match(get("gatePreview").textContent, pattern);
+};
+get("targetLabel").value = "missing";
+checkPreview(/Selecione o alvo/);
+get("targetLabel").value = "T1";
+checkPreview(/Alvo T1 \(110\)/, false);
+const engine = currentDossier.fimathe;
+for (const [object, key, value, pattern] of [
+  [engine.stop_suggestion, "price", 100, /Stop já ultrapassado/],
+  [engine.targets[0], "price", 100, /à frente da entrada/],
+  [engine, "state", "invalidated", /Gatilho invalidado/],
+  [engine, "state", "sell_triggered", /Sem gatilho no lado Compra/],
+  [get("late"), "value", "yes", /Com atraso/],
+  [engine, "state", "buy_armed", /exige action = pass/],
+  [engine.trigger, "occurred", false, /Contradiz fato/],
+  [engine.consumed, "late_flag", true, /Contradiz fato/],
+]) {
+  const old = object[key];
+  object[key] = value;
+  checkPreview(pattern);
+  if (pattern.test("Contradiz fato")) {
+    get("override").checked = true;
+    checkPreview(pattern);
+    get("notes").value = "Revisado";
+    checkPreview(/Alvo T1/, false);
+    get("notes").value = "";
+    get("override").checked = false;
+  }
+  object[key] = old;
+}
 get("override").checked = true;
 await submit();
 assert.equal(writes.length, 2);
@@ -773,7 +1587,15 @@ for (const action of ["enter", "wait_retest", "pass"]) {
   if (action !== "enter") await get("prepare").onclick();
   get("action").value = action;
   const before = writes.length;
+  get("verdicts").open = false;
+  const loads = dossierCalls;
   await Promise.all([submit(), submit()]);
+  assert.equal(dossierCalls, loads + 1);
+  if (action === "enter") {
+    assert.equal(get("recordStatus").textContent, "Decisão registrada · saved · confirme a execução abaixo");
+    assert.equal(get("verdicts").open, true);
+    assert.match(get("selected").textContent, /^saved · enter/);
+  }
   assert.equal(writes.length, before + 1);
   const { body, path } = writes.at(-1);
   assert.equal(path, "/v1/verdicts");
@@ -783,11 +1605,83 @@ for (const action of ["enter", "wait_retest", "pass"]) {
   assert.equal(body.gate.passed, action === "enter");
   assert.equal(get("record").hidden, true);
 }
+currentDossier = structuredClone(currentDossier);
+currentDossier.dossier_id = "new-id-only";
+currentDossier.management.alerts = [{ code: "returned_inside_zn", severity: "caution" }];
+currentDossier.fimathe.state_detail.events = [{ type: "tp1_reached", time_utc: to }];
+currentDossier.data_quality = { warnings: ["bar_gaps_m15"], stale_sources: ["calendar.usd"] };
+fixedNow = Date.parse("2026-12-10T21:59:30Z");
+currentDossier.asof_utc = new Date(fixedNow).toISOString();
+currentDossier.session = { liquidity_session: "ny_late", ny_daily_pause_in_minutes: 0,
+  next_daily_pause_utc: "2026-12-10T22:00:00Z" };
+currentDossier.fimathe.targets.push({ label: "T2", price: 120 });
 await get("prepare").onclick();
-get("cancelRecord").onclick();
+assert.equal(get("reviewWarning").hidden, false);
+assert.match(get("snapshot").textContent, /Alterações: T2/);
+assert.equal(get("targetLabel").value, "T2");
+assert.match(get("snapshot").textContent, /management.alerts, state_detail.events, data_quality.warnings, data_quality.stale_sources/);
+fixedNow += 60000;
+await app.loadOpenVerdicts();
+checkStep("opSession", "! Atenção", "gold");
+app.countdown();
+assert.match(get("pause").textContent, /< 1 min/);
+const openBeforeCancel = openCalls;
+const loadsBeforeCancel = dossierCalls;
+const cancelling = get("cancelRecord").onclick();
+assert.equal(get("frozen").hidden, false);
+assert.equal(get("frozen").textContent, "Atualizando dados atuais…");
+await cancelling;
+assert.equal(openCalls, openBeforeCancel + 1);
+assert.match(get("pause").textContent, /Em pausa diária/);
+assert.equal(get("frozen").textContent, "Dossiê congelado · atualização suspensa");
+fixedNow = undefined;
+assert.equal(get("frozen").hidden, true);
+assert.equal(dossierCalls, loadsBeforeCancel + 1);
 assert.equal(get("record").hidden, true);
+fixedNow = Date.parse("2026-12-10T23:40:00Z");
+currentDossier.asof_utc = new Date(fixedNow).toISOString();
+currentDossier.session.next_daily_pause_utc = "2026-12-11T22:00:00Z";
+currentDossier.price = { ...currentDossier.price, last_bar_close_utc: "2026-12-10T23:00:00Z" };
+await get("prepare").onclick();
+fixedNow += 21 * 60000;
+assert.equal(app.awaitingReopenBar(), true);
+assert.equal(get("record").hidden, false);
+delayNext("health")({ status: 500 });
+await get("cancelRecord").onclick();
+assert.equal(get("journal").hidden, true);
+assert.equal(get("prepare").disabled, true);
+assert.match(get("error").textContent, /Dados anteriores podem estar desatualizados/);
+app.health(live);
+get("error").textContent = "";
+fixedNow = undefined;
+// R6-M3: plan_not_active during freeze requires review & warns in opJournal and gatePreview.
+currentDossier = { ...snapshot, dossier_id: "d_inactive",
+  fimathe: { ...snapshot.fimathe, reference_entry: { price: 100 }, stop_suggestion: { price: 90 },
+    targets: [{ label: "T1", price: 110 }] },
+  management: { active: false, status: "inactive", reasons: ["plan_not_active"] } };
+await app.loadDossier();
+checkStep("opJournal", "! Plano inativo", "gold");
+assert.match(get("managementHint").textContent, /Plano encerrado ou substituído/);
+await get("prepare").onclick();
+assert.equal(get("reviewWarning").hidden, false);
+assert.match(get("snapshot").textContent, /plan_not_active/);
+assert.match(get("gatePreview").textContent, /plano encerrado\/inativo/);
+for (const [name, value] of Object.entries({
+  action: "enter", cr_valid: "yes", closed_beyond_zn: "yes", with_50_context: "yes", late: "no", news_risk: "3",
+})) {
+  get(name).value = value;
+  get(name + "_p").valueAsNumber = .70;
+}
+get("review").checked = false;
+get("targetLabel").value = "T1";
+get("record").oninput();
+assert.equal(get("submitRecord").disabled, true);
+get("review").checked = true;
+get("record").oninput();
+assert.equal(get("submitRecord").disabled, false);
+await get("cancelRecord").onclick();
 currentDossier = { ...snapshot, dossier_id: "d3", fimathe: { ...snapshot.fimathe,
-  state: "waiting", side_resolved: "missing", marking: {}, stop_suggestion: {} } };
+  state: "waiting", side_resolved: "missing", marking: {}, preferred_target: "missing", stop_suggestion: {} } };
 get("manual").onsubmit({ preventDefault() {}, target: get("manual") });
 await tick();
 await get("prepare").onclick();
@@ -801,8 +1695,9 @@ assert.equal(get("submitRecord").disabled, true);
 get("action").value = "pass";
 get("record").oninput();
 assert.equal(get("submitRecord").disabled, false);
+assert.match(get("targetHint").textContent, /Ação pass:.*T1/);
 assert.match(get("gatePreview").textContent, /state_triggered_same_side · stop_suggestion_present/);
-get("cancelRecord").onclick();
+await get("cancelRecord").onclick();
 currentDossier = snapshot;
 await app.loadDossier();
 await get("prepare").onclick();
@@ -859,8 +1754,11 @@ await tick();
 assert.equal(app.activePlan, plan);
 testPlans = false;
 const pendingChart = app.loadBars(source, to);
+app.showDetail({ ...approved, side: "buy", entry: 100, stop: 90, close_price: 105 });
+assert.ok(get("resultPreview").textContent);
 responses = [401];
 await assert.rejects(app.api("probe"), /401/);
+assert.equal(get("resultPreview").textContent, "");
 assert.equal(app.activePlan, undefined);
 const lateBars = requests.at(-1);
 lateBars.send({ ...bars, tf: new URL(lateBars.path, "https://test").searchParams.get("tf") });
@@ -870,6 +1768,10 @@ assert.equal(get("credentials").hidden, false);
 assert.equal(get("interval").value, "off");
 assert.equal(get("detail").hidden, true);
 assert.equal(get("json").textContent, "");
+assert.ok(get("correctOpen").hidden && get("correctForm").hidden);
+assert.equal(get("orphanOpen").hidden, true);
+assert.equal(get("orphanOpen").children.length, 0);
+assert.equal(get("openActiveTrade").hidden, true);
 assert.equal(get("rows").children.length, 0);
 assert.equal(get("channelTips").children.length, 0);
 assert.equal(get("channelBadge").hidden, true);
@@ -891,6 +1793,13 @@ for (const [minutes, label] of [[4610, "em 3d 4h"], [1440, "em 1d"], [105, "em 1
   assert.equal(get("countdown").textContent, label);
 }
 
+fixedNow = Date.parse(to);
+app.cards(snapshot);
+snapshot.session = { liquidity_session: "london", ny_daily_pause_in_minutes: 0,
+  next_daily_pause_utc: new Date(fixedNow + 30000).toISOString() };
+app.countdown();
+assert.equal(get("pause").textContent, "Pausa às 17:00 NY · < 1 min");
+checkStep("opSession", "! Atenção", "gold");
 for (const [session, minutes, label, tone] of [
   ["market_closed", 0, "Mercado fechado · reabertura não confirmada", ""],
   ["london", 0, "Em pausa diária · reabre às 18h NY", "gold"],
@@ -906,6 +1815,7 @@ for (const [session, minutes, label, tone] of [
   else checkStep("opSession", "! Atenção", "gold");
 }
 
+fixedNow = undefined;
 for (const date of ["2026-12-25T17:00Z", "2026-12-25T21:59Z", "2026-12-25T05:00Z"]) {
   assert.equal(app.closedMessage(date), "Mercado fechado · reabertura não confirmada");
 }
@@ -1041,18 +1951,28 @@ assert.equal(entryLines()[0].line.color, "#73b6ff");
 assert.equal(get("levels").children.length, levelCount);
 charts.setLevels(levels, 100, undefined);
 assert.equal(entryLines().length, 0);
-charts.setLevels(levels, 100, 98);
+const recorded = () => [...priceLines].map(item => item.line.title).filter(t => /Stop registrado|Alvo reg\./.test(t));
+const baseLevels = { ...levels, stop_suggestion: { price: 90 }, targets: [{ label: "T1", price: 110 }] };
+charts.setLevels(baseLevels, 100, { entry: 98, stop: 90.004, target: 110, targetLabel: "T1" });
+assert.deepEqual(recorded(), []);
+charts.setLevels(baseLevels, 100, { entry: 98, stop: 90.006, target: 110.006, targetLabel: "T1" });
+charts.theme(true);
+assert.deepEqual(recorded(), ["Stop registrado", "Alvo reg. T1"]);
 charts.setLevels(undefined);
+assert.deepEqual(recorded(), []);
 assert.equal(entryLines().length, 0);
 assert.equal(chartOptions.at(-1).layout.background.color, "#0e1420");
 charts.theme(false);
 assert.equal(chartOptions.at(-1).layout.background.color, "#ffffff");
 charts.setBars({ source: "twelvedata", tf: "M15", bars: list }, undefined, points);
-assert.equal(get("volumeLabel").textContent, "RVOL · 20 · indisponível no fallback");
+assert.equal(get("volumeLabel").textContent, "RVOL · 20 (M15) · indisponível no fallback");
 charts.setBars({ source: "xm_mt5", tf: "M15", bars: list }, undefined, points);
-assert.equal(get("volumeLabel").textContent, "RVOL · 20 · histórico insuficiente");
+assert.equal(get("volumeLabel").textContent, "RVOL · 20 (M15) · histórico insuficiente");
 charts.setBars({ source: "xm_mt5", tf: "M15", bars: [{ ...list[0], rvol_20: 1.1 }] }, undefined, points);
-assert.equal(get("volumeLabel").textContent, "RVOL · 20");
+assert.equal(get("volumeLabel").textContent, "RVOL · 20 (M15)");
+charts.setBars({ source: "xm_mt5", tf: "H4", bars: list }, undefined, points);
+assert.match(get("volumeLabel").textContent, /\(H4\)/);
+assert.equal(get("adxLabel").textContent, "Força · ADX (H4)");
 charts.setBars({ source: "twelvedata", tf: "M15", bars: [] });
 assert.equal(get("resetZoom").disabled, true);
 assert.equal(get("chartSync").hidden, true);
@@ -1139,7 +2059,7 @@ assert.equal(get("adxLabel").hidden, true);
   formatPrice = charts.price;
   app.renderDossier({ data: wide, label: "Plano ativo" });
   assert.equal(get("opJournalNote").textContent, "Diário · acesso restrito");
-  assert.equal(get("plan").textContent, "Plano ativo · Venda · 3.644,29 – 3.659,09");
+  assert.equal(get("plan").textContent, "Plano ativo · Venda · 3.644,29 – 3.659,09 · fonte do plano: oanda_practice");
   assert.deepEqual(metrics().map(metricText), [
     ["Tamanho do CR", "! Muito largo", "US$ 14,80", "13,82× ATR14 (fallback) · stop longo · T2 distante"],
     ["Toques (5d)", "0 teto · 1 piso", "Teto e piso (últimos 5d)"],
@@ -1149,14 +2069,20 @@ assert.equal(get("adxLabel").hidden, true);
   assert.equal(summary.textContent, "! CR 13,82× ATR14 (fallback)");
   formatPrice = String;
   f.cr.cr_size_atr_m15 = null;
+  for (const [side, note] of [["above", "acima"], ["below", "abaixo"], ["at", "na linha"]]) {
+    f.last_close_vs_50 = { side, confirms_side: false };
+    app.channelGuidance(data);
+    assert.equal(metricText(metrics()[2]).at(-1), "Fechamento " + note);
+    if (side === "at") assert.equal(metrics()[2].firstChild.children[1].className, "badge muted");
+  }
   f.last_close_vs_50 = { position: "at_50" };
   app.channelGuidance(data);
   assert.deepEqual(metricText(metrics()[0]), ["Tamanho do CR", "Sem ATR", "US$ 20", "ATR14 indisponível"]);
-  assert.deepEqual(metricText(metrics()[2]), ["Linha de 50%", "—", "Fechamento em cima"]);
+  assert.deepEqual(metricText(metrics()[2]), ["Linha de 50%", "Na linha", "—", "Fechamento na linha"]);
   data.price.spread_vs_cr_size_pct = 20;
   f.cr.cr_size_atr_m15 = 5;
   f.cr.touches_high = f.cr.touches_low = { count: 0 };
-  f.last_close_vs_50.confirms_side = false;
+  f.last_close_vs_50 = { position: "below_50", confirms_side: false };
   f.stop_suggestion = { price: 86 };
   data.price.ask = 130;
   data.price.spread = 4;
@@ -1185,7 +2111,7 @@ assert.equal(get("adxLabel").hidden, true);
   assert.equal(button.textContent, "Ocultar alertas ▴");
   assert.deepEqual(badges(more), [
     "Lado contra D1 e H4",
-    "Gap pulou a ZN", "Sessão comprimida", "Volume fraco no rompimento",
+    "Gap pulou a ZN", "Sessão comprimida", "Volume fraco no último M15",
   ].map(text => ["badge gold", "! " + text]));
   button.onclick();
   assert.equal(more.hidden, true);
@@ -1207,7 +2133,7 @@ assert.equal(get("adxLabel").hidden, true);
   assert.equal(metricText(metrics()[2]).at(-1), "Fechamento acima");
   assert.deepEqual(get("warnings").children.map(el => el.title), data.data_quality.warnings);
   assert.deepEqual(get("warnings").children.map(el => el.textContent), [
-    "Gap pulou a zona neutra (ZN)", "Sessão com volatilidade comprimida", "Volume relativo baixo no rompimento",
+    "Gap pulou a zona neutra (ZN)", "Sessão com volatilidade comprimida", "Volume relativo baixo no último M15",
     "Fonte desatualizada: calendar.ff", "unknown_code",
   ]);
   get("manual").hidden = false;
@@ -1240,6 +2166,9 @@ assert.equal(get("adxLabel").hidden, true);
   data.data_quality.warnings.push("price_source_cloud_fallback_not_xm");
   app.renderManualPreview();
   assert.match(preview.children[1].firstChild.textContent, /ATR14 \(fallback\)/);
+  assert.match(preview.children[2].textContent, /buffer alternativo do motor/);
+  f.stop_suggestion.buffer_rule = "trigger_bar_spread * 1.0 (confirmado_pelo_usuario)";
+  app.renderManualPreview();
   assert.equal(preview.children[2].textContent, "Stop vigente no gráfico: 86.01 (spread congelado no gatilho).");
   get("side").value = "sell";
   app.renderManualPreview();

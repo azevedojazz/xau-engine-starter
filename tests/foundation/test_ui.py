@@ -69,7 +69,7 @@ def test_ui_public_and_isolated(client: TestClient) -> None:
         'aria-controls="costs">Detalhes da cotação ▾',
         'id="contextDetailsToggle"',
         'aria-controls="contextGrid">Detalhes ▾',
-        "Só spread · 0,01 lote = US$ 1/US$ 1",
+        "Ref. custo (gate sem R:R mín.) · 0,01 = US$ 1",
     ):
         assert block in context
     assert "opPipeline" not in context
@@ -93,6 +93,8 @@ def test_ui_public_and_isolated(client: TestClient) -> None:
     assert "Sem saída auto em clímax/ZN · encerrar &lt; 17h NY" in criteria[-1]
     assert "Alvo de referência: T2 (offset 0) · T1 mantido para comparação na calibração." in response.text
     cards = response.text.split('<div class="cards">', 1)[1].split("<details", 1)[0]
+    for panel in cards.split('<section class="panel">')[1:4]:
+        assert re.search(r'</h2>\s*<small class="muted">M15</small>', panel)
     assert cards.count('<section class="panel">') == 6
     assert re.findall(r"<h2>(.*?)</h2>", cards) == [
         "Volume · RVOL",
@@ -112,6 +114,12 @@ def test_ui_public_and_isolated(client: TestClient) -> None:
     for block in (
         'id="decision" data-tone="neutral"',
         'id="statusBanner" role="status"',
+        'id="orphanOpen" class="line orphan-open" role="status" hidden',
+        'id="openActiveTrade" class="link-chip" hidden>Abrir veredito',
+        '<small id="bodySource"></small>',
+        "Desde (BRT, só consulta)",
+        'id="resultPreview" role="status"',
+        "Preencher saída, fechamento ou resultado encerra o acompanhamento Em operação.",
         'id="source"',
         'id="session"',
         'id="interval"',
@@ -134,6 +142,9 @@ def test_ui_public_and_isolated(client: TestClient) -> None:
         '<span class="badge" id="bodyRegime">',
         '<svg id="bodyMeter" viewBox="0 0 200 22"',
         "Firme 60%",
+        '<small id="riskReason"></small>',
+        'id="correctOpen" class="link-chip" hidden',
+        'id="correctForm" class="controls" hidden',
         '<svg id="riskMeter"',
         '<svg id="ruler"',
         'id="channelTips"',
@@ -226,7 +237,24 @@ def test_ui_assets(client: TestClient, filename: str, mime: str) -> None:
             "channelGuidance",
             "Em operação · ",
             "findOpenVerdict",
+            "verdicts?open_only=true&limit=101&order=desc",
+            "openForPlan",
+            "renderPermanence",
+            "tp1_reached",
+            "tp2_reached",
+            "Base: entrada registrada",
+            "Decisão anterior",
+            "Selecione o alvo (T1 ou T2)",
+            "Contradiz fato do motor",
+            "Simulação mecânica",
+            "Executadas",
             "registeredEntry",
+            "Apenas novas entradas",
+            "PnL atual · 0,01",
+            "PnL M15 · 0,01",
+            "Risco orig. · 0,01",
+            "Alvo real",
+            "Até stop · spread",
             "channel-metrics",
             "Tamanho do CR",
             "Linha de 50%",
@@ -268,7 +296,10 @@ def test_ui_assets(client: TestClient, filename: str, mime: str) -> None:
         for token in (
             "attributionLogo: false",
             'title: "Entrada registrada"',
-            "candles.removePriceLine(entryLine)",
+            'title: "Stop registrado"',
+            'title: "Alvo reg. "',
+            "VWAP M15 · dia UTC",
+            "candles.removePriceLine(line)",
             "HistogramSeries",
             'title: "RVOL 1,0x", axisLabelVisible: true',
             "rvol_20",
