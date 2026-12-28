@@ -10,11 +10,10 @@ from sqlalchemy.orm import Session
 
 from xau.api.params import resolve_asof, split_list
 from xau.auth import Principal, require_scope
-from xau.calc.types import MISSING
 from xau.configfiles import load_yaml
 from xau.db import get_session
 from xau.jsonutil import json_response
-from xau.services.news import item_out, known_tags, rss_status, tag_counts, window_items
+from xau.services.news import item_out, known_tags, news_status, tag_counts, window_items
 from xau.settings import Settings
 
 router = APIRouter(prefix="/v1/news", tags=["news"])
@@ -44,6 +43,8 @@ def news_gold(
         "total_matching": len(selected),
         "items": out,
         "tag_counts": counts,
-        "source_status": {"rss": rss_status(session, at, settings), "alphavantage": MISSING},
+        "source_status": {
+            name: news_status(session, at, settings, f"news.{name}") for name in ("rss", "alphavantage")
+        },
     }
     return json_response(request, payload)

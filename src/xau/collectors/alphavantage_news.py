@@ -1,21 +1,26 @@
 """Notícias macro com sentimento. Uma única tentativa por janela de 90 minutos."""
 
+from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from math import isfinite
 from time import perf_counter
 from typing import Any
 
-from xau.collectors.cloud import Clock, Factory, record_failure
-from xau.collectors.http import HttpFetcher
+from xau.collectors.cloud import Clock, Factory
+from xau.collectors.http import FetchError, HttpFetcher
 from xau.collectors.parse_rss import match_tags, normalize_title
 from xau.collectors.rss_news import store_items
 from xau.configfiles import load_yaml
-from xau.services.source_status import mark_ok
+from xau.services.source_status import mark_error, mark_ok
 from xau.settings import Settings
 
 SOURCE = "news.alphavantage"
 URL = "https://www.alphavantage.co/query"
+ERROR_CODES = frozenset({
+    "rate_limited", "http_error", "provider_notice", "request_rejected",
+    "invalid_response", "invalid_articles", "storage_error",
+})
 
 
 def _item(row: dict[str, Any], keywords: dict[str, Any]) -> dict[str, Any]:
@@ -41,6 +46,7 @@ def collect_alphavantage(factory: Factory, fetcher: HttpFetcher, settings: Setti
     if not key:
         return False
     started = perf_counter()
+    failure = "invalid_response"
     try:
         data = (
             replace(fetcher, max_attempts=1)
@@ -55,15 +61,35 @@ def collect_alphavantage(factory: Factory, fetcher: HttpFetcher, settings: Setti
             )
             .json()
         )
-        if "Information" in data or "Note" in data or not isinstance(data.get("feed"), list):
-            raise ValueError("provider unavailable")
+        if "Information" in data or "Note" in data:
+            failure = "provider_notice"
+            raise ValueError
+        if "Error Message" in data:
+            failure = "request_rejected"
+            raise ValueError
+        if not isinstance(data.get("feed"), list):
+            raise ValueError
         keywords = load_yaml(settings.keywords_config)
-        items = [_item(row, keywords) for row in data["feed"]]
+        items = []
+        for row in data["feed"]:
+            try:
+                items.append(_item(row, keywords))
+            except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
+                continue
+        if data["feed"] and not items:
+            failure = "invalid_articles"
+            raise ValueError
+        failure = "storage_error"
         now = clock()
         with factory.begin() as session:
             inserted, _ = store_items(session, items, now)
             mark_ok(session, SOURCE, now, inserted, int((perf_counter() - started) * 1000))
         return True
+    except FetchError as exc:
+        failure = "rate_limited" if str(exc).startswith("http 429") else "http_error"
     except Exception:
-        record_failure(factory, SOURCE, clock())
-        return False
+        # Nunca registre a resposta do provedor ou exceções contendo a URL da consulta.
+        pass
+    with suppress(Exception), factory.begin() as session:
+        mark_error(session, SOURCE, clock(), failure, stale=True)
+    return False

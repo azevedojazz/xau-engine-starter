@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from xau import __version__
 from xau.auth import Principal, require_scope, scope_allows
 from xau.calc.types import MISSING
+from xau.collectors.alphavantage_news import ERROR_CODES
 from xau.db import get_session
 from xau.jsonutil import json_response
 from xau.models import SourceStatus
@@ -56,6 +57,8 @@ def health(
             "stale": is_stale(row, rule_for(name, known, settings), now),
             "age_s": int((now - last_ok).total_seconds()) if last_ok is not None else MISSING,
         }
+        if name == "news.alphavantage" and row and row.stale and row.last_error in ERROR_CODES:
+            sources[name]["error_code"] = row.last_error
     market_open = is_market_open(now)
     close = latest_m15_close(session, settings.symbol_canonical, active.source, now)
     if m15_is_stale(close, now, settings):

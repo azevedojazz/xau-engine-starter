@@ -18,7 +18,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from xau.calc.types import MISSING
-from xau.collectors.rss_news import SOURCE_STATUS_NAME
 from xau.configfiles import load_yaml
 from xau.models import NewsItem
 from xau.services.source_status import is_stale, latest_observation, rule_for, source_rules
@@ -81,11 +80,11 @@ def item_out(it: NewsItem) -> dict[str, Any]:
     }
 
 
-def rss_status(session: Session, asof: datetime, settings: Settings) -> str:
-    obs = latest_observation(session, SOURCE_STATUS_NAME, asof)
+def news_status(session: Session, asof: datetime, settings: Settings, source: str) -> str:
+    obs = latest_observation(session, source, asof)
     if obs is None or obs.last_ok_at is None:
         return MISSING
-    rule = rule_for(SOURCE_STATUS_NAME, source_rules(settings), settings)
+    rule = rule_for(source, source_rules(settings), settings)
     return "stale" if is_stale(obs, rule, asof) else "ok"
 
 

@@ -54,7 +54,7 @@ def test_provider_sync(settings, factory, clock, client, monkeypatch, caplog):
             )
         calls.append("alpha")
         assert params["function"] == "NEWS_SENTIMENT" and params["limit"] == "25"
-        return httpx.Response(200, json={"feed": [FEED, FEED]})
+        return httpx.Response(200, json={"feed": [{"title": "incomplete"}, FEED, FEED]})
 
     fetcher = HttpFetcher(transport=httpx.MockTransport(handle))
     monkeypatch.setattr(HttpFetcher, "from_settings", lambda _: fetcher)
@@ -78,6 +78,8 @@ def test_provider_sync(settings, factory, clock, client, monkeypatch, caplog):
         "value": 2.41,
         "change": 0.01,
     }
+    news = client.get("/v1/news/gold", headers=hdr("read")).json()
+    assert news["source_status"]["alphavantage"] == "ok"
     assert dossier["news"]["sentiment_avg"] == 0.45
     assert dossier["news"]["headlines"][0]["sentiment_label"] == "Bullish"
     with factory() as session:
@@ -98,7 +100,7 @@ def test_provider_sync(settings, factory, clock, client, monkeypatch, caplog):
 
 
 @pytest.mark.parametrize("error", ["Note", "Information", "timeout", "429"])
-def test_provider_failures(settings, factory, clock, error, caplog):
+def test_provider_failures(settings, factory, clock, error, caplog, client):
     settings.alphavantage_api_key = settings.fred_api_key = SecretStr(KEY)
     calls = []
 
@@ -124,3 +126,11 @@ def test_provider_failures(settings, factory, clock, error, caplog):
         row = session.get_one(SourceStatus, "news.alphavantage")
         assert row.stale and row.last_ok_at == previous
         assert KEY not in row.last_error and KEY not in caplog.text
+    health = client.get("/v1/health", headers=hdr("read")).json()["sources"]
+    code = {"429": "rate_limited", "timeout": "http_error"}.get(error, "provider_notice")
+    assert health["news.alphavantage"]["error_code"] == code
+    pulse = client.post("/v1/internal/sync", headers=hdr("ingest"), json={"components": ["alphavantage"]})
+    assert pulse.json() == {
+        "components": {"alphavantage": "skipped_cooldown"}, "errors": {"alphavantage": code}
+    }
+    assert client.get("/v1/dossier/xauusd?persist=false", headers=hdr("read")).status_code == 200
