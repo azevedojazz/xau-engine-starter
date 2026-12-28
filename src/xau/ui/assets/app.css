@@ -272,7 +272,7 @@ footer { padding: 20px 0 32px; line-height: 2 }
   .refresh { width: auto }
   .price { display: block; text-align: right }
   .cards, .controls { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-  #credentials > div, #savePlan { grid-column: 1 / -1 }
+  #credentials > div, #manual label:has(select[name="geometry_mode"]), #savePlan { grid-column: 1 / -1 }
   .facts { grid-template-columns: repeat(3, minmax(0, 1fr)) }
   .legend { gap: 16px }
   #ohlc { min-height: 20px }
@@ -292,6 +292,13 @@ footer { padding: 20px 0 32px; line-height: 2 }
   .controls label:has(input[type="datetime-local"]) { flex-basis: 264px }
 }
 
+@media (min-width: 1100px) {
+  #manual { display: grid; grid-template-columns: minmax(320px, 2fr) repeat(3, 1fr) minmax(264px, 1.5fr) }
+  #manual label:has(select[name="geometry_mode"]), #savePlan { grid-column: auto }
+  #manual .primary { grid-column: 1 / 2 }
+  #manual #auto { grid-column: 2 / 5 }
+  #manual #auto:has(+ #savePlan[hidden]) { grid-column-end: -1 }
+}
 #decisionContext { padding-block: 12px }
 .link-chip {
   min-height: 28px; padding: 3px 8px; font-size: 12px; color: var(--accent);

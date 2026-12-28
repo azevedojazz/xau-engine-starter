@@ -64,7 +64,7 @@ def load_channel_rules(settings: Settings) -> ChannelRules:
 def with_geometry(params: FimatheParams, geometry: GeometryMode | None) -> FimatheParams:
     if geometry is None or geometry == params.zn_side_mode:
         return params
-    trigger = "close_beyond_cr_edge" if geometry == "opposite_to_breakout" else "close_beyond_zn_outer_edge"
+    trigger = "close_beyond_cr_edge" if geometry != "zn_on_breakout_side" else "close_beyond_zn_outer_edge"
     return apply_overrides(params, {"FIMATHE_ZN_SIDE_MODE": geometry, "FIMATHE_ENTRY_TRIGGER": trigger})
 
 

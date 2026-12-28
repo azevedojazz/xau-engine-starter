@@ -846,3 +846,15 @@ def test_strength_h4_only_uses_closed_bars_from_selected_feed(client: TestClient
     assert obs["strength"]["h4"]["adx"] == 100
     assert obs["filters"]["di_h4"] is False
     assert obs["filters"]["di_h1_h4"] == MISSING
+
+
+def test_trend_plan_round_trip(client: TestClient) -> None:
+    plan = _plan(client, cr_mode="manual", cr_low=3583.77, cr_high=3598.89,
+                 side="sell", geometry_mode="zn_behind_cr")
+    assert plan["geometry_mode"] == "zn_behind_cr"
+    saved = _dossier(client, plan_id=plan["plan_id"], geometry_mode="zn_on_breakout_side")["fimathe"]
+    assert saved["geometry_mode"] == "zn_behind_cr"
+    assert saved["slice_50"] == 3591.33
+    assert saved["zn"]["zn_low"] == 3598.89 and saved["zn"]["zn_high"] == 3614.01
+    assert saved["trigger_level"]["price"] == 3583.77
+    assert [t["price"] for t in saved["targets"]] == [3568.65, 3553.53]

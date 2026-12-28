@@ -43,8 +43,10 @@ def test_initial_state_all_missing(client: TestClient) -> None:
     body = health(client)
     assert body["time_utc"] == "2026-12-10T20:41:07Z" and body["version"] == "0.1.0"
     assert body["market_open"] is True and body["status"] == "degraded"
+    assert "price.mt5_push" not in body["sources"]
     assert set(body["sources"]) == {
-        "price.mt5_push",
+        "price.xm_mt5",
+        "quote.xm_mt5",
         "calendar.ff",
         "news.rss",
         "news.alphavantage",
@@ -59,17 +61,17 @@ def test_price_stale_after_20_market_minutes(client: TestClient, clock: FakeCloc
     push_bar(client)
     body = health(client)
     assert body["status"] == "ok"
-    assert body["sources"]["price.mt5_push"] == {
+    assert body["sources"]["price.xm_mt5"] == {
         "last_ok_utc": "2026-12-10T20:30:00Z",
         "stale": False,
         "age_s": 0,
     }
     clock.advance(minutes=20)
-    assert health(client)["sources"]["price.mt5_push"]["stale"] is False
+    assert health(client)["sources"]["price.xm_mt5"]["stale"] is False
     clock.advance(seconds=1)
     body = health(client)
-    assert body["sources"]["price.mt5_push"]["stale"] is True and body["status"] == "degraded"
-    assert body["sources"]["price.mt5_push"]["age_s"] == 20 * 60 + 1
+    assert body["sources"]["price.xm_mt5"]["stale"] is True and body["status"] == "degraded"
+    assert body["sources"]["price.xm_mt5"]["age_s"] == 20 * 60 + 1
 
 
 def test_price_not_stale_over_weekend(client: TestClient, clock: FakeClock) -> None:
@@ -78,11 +80,11 @@ def test_price_not_stale_over_weekend(client: TestClient, clock: FakeClock) -> N
     clock.now = datetime(2026, 12, 13, 12, tzinfo=UTC)  # domingo, mercado fechado
     body = health(client)
     assert body["market_open"] is False and body["status"] == "ok"
-    assert body["sources"]["price.mt5_push"]["stale"] is False
+    assert body["sources"]["price.xm_mt5"]["stale"] is False
     clock.now = datetime(2026, 12, 13, 23, 5, tzinfo=UTC)  # 15 + 5 min de mercado
-    assert health(client)["sources"]["price.mt5_push"]["stale"] is False
+    assert health(client)["sources"]["price.xm_mt5"]["stale"] is False
     clock.now = datetime(2026, 12, 13, 23, 6, tzinfo=UTC)
-    assert health(client)["sources"]["price.mt5_push"]["stale"] is True
+    assert health(client)["sources"]["price.xm_mt5"]["stale"] is True
 
 
 def test_other_sources_rules(client: TestClient, app: FastAPI, clock: FakeClock) -> None:
@@ -111,5 +113,5 @@ def test_duplicate_m15_does_not_refresh_price(client: TestClient, clock: FakeClo
     push_bar(client)
     body = health(client)
     assert body["status"] == "degraded"
-    assert body["sources"]["price.mt5_push"]["stale"] is True
-    assert body["sources"]["price.mt5_push"]["age_s"] == 21 * 60
+    assert body["sources"]["price.xm_mt5"]["stale"] is True
+    assert body["sources"]["price.xm_mt5"]["age_s"] == 21 * 60

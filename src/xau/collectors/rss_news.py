@@ -82,6 +82,8 @@ def store_items(session: Session, items: Sequence[Mapping[str, Any]], now: datet
             "published_at_utc": published,
             "first_seen_at": now,
             "tags": list(it["tags"]),
+            "sentiment_score": it.get("sentiment_score"),
+            "sentiment_label": it.get("sentiment_label"),
             "raw": {"normalized_title": it["normalized_title"]},
         })
     for i in range(0, len(rows), 500):

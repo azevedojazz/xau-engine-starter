@@ -150,9 +150,14 @@
       </div>
       <div id="channelTips" class="channel-tips" role="status"></div>
       <form id="manual" class="controls" hidden>
+        <label>Modo<select name="geometry_mode">
+          <option value="zn_behind_cr">Tendência (CR atual, ZN atrás)</option>
+          <option hidden value="opposite_to_breakout">Tendência (legado)</option>
+          <option value="zn_on_breakout_side">Reversão (ZN no lado do rompimento)</option>
+        </select></label>
         <label>CR inferior<input type="number" step="any" min="0.01" name="cr_low" required></label>
         <label>CR superior<input type="number" step="any" min="0.01" name="cr_high" required></label>
-        <label>Lado<select name="side"><option>buy</option><option>sell</option></select></label>
+        <label>Lado<select name="side"><option value="buy">Compra</option><option value="sell">Venda</option></select></label>
         <label>Desde (BRT, só consulta)<input type="datetime-local" name="cr_since"></label>
         <button class="primary">Consultar</button><button id="auto" type="button">Usar plano ativo</button>
         <button type="button" id="savePlan" hidden>Salvar plano ativo</button>

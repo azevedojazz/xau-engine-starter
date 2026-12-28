@@ -98,7 +98,7 @@ def news_facts(
     max_headlines: int = DEFAULT_HEADLINES,
 ) -> dict[str, Any]:
     """Bloco `news` do dossiê (brief §6.2): `window_hours`, `count`, `headlines`, `tag_counts`,
-    `sentiment_avg` (sempre `"missing"` no MVP: sentimento Alpha Vantage é v2)."""
+    `sentiment_avg` (média dos itens com pontuação disponível)."""
     settings = settings or get_settings()
     items = window_items(session, asof, window_hours)
     tags = known_tags(load_yaml(settings.keywords_config))
@@ -109,6 +109,11 @@ def news_facts(
             "title": it.title,
             "tags": sorted(it.tags or []),
             "sentiment": it.sentiment_label or MISSING,
+            **(
+                {"sentiment_score": _num_or_missing(it.sentiment_score),
+                 "sentiment_label": it.sentiment_label or MISSING}
+                if it.source == "alphavantage" else {}
+            ),
             "url": it.url or MISSING,
         }
         for it in items[:max_headlines]

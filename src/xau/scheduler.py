@@ -154,6 +154,13 @@ class CollectorScheduler:
             keywords = load_yaml(self.settings.keywords_config)
             return collect_rss(self.factory, self.fetcher, self.settings.rss_feed_list, keywords, self.clock)
 
+    def run_providers(self) -> None:
+        from xau.services.sync import sync_components
+
+        if self.lease.acquire():
+            sync_components(self.factory, self.settings, self.clock,
+                            components=("alphavantage", "fred"), fetcher=self.fetcher)
+
     def heartbeat(self) -> None:
         self.lease.acquire()
 
@@ -178,6 +185,11 @@ class CollectorScheduler:
             next_run_time=start + timedelta(seconds=10),
             **common,
         )
+        if self.settings.fred_api_key or self.settings.alphavantage_api_key:
+            self.scheduler.add_job(
+                self.run_providers, "interval", minutes=10, jitter=30, id="collect_providers",
+                next_run_time=start + timedelta(seconds=20), **common,
+            )
         self.scheduler.add_job(self.heartbeat, "interval", minutes=1, id="lease_heartbeat", **common)
 
     def start(self) -> None:

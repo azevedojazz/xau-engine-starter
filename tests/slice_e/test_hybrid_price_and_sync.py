@@ -488,7 +488,7 @@ def test_xm_uses_latest_alias_and_health_checks_m15_age(client, settings, clock)
         assert get(client, BARS)["source"] == source
     settings.price_stale_minutes = 20
     health = get(client, "/v1/health")
-    assert health["status"] == "degraded" and health["sources"]["price.mt5_push"]["stale"]
+    assert health["status"] == "degraded" and health["sources"]["price.xm_mt5"]["stale"]
     assert "price.mt5_push" in get(client, DOSSIER)["data_quality"]["stale_sources"]
 
 

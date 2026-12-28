@@ -447,3 +447,43 @@ def test_consumption_at_trigger_close(defaults, side, close):
     assert result["trigger_close_consumed_pct"] == 50
     assert result["expansion1_consumed_pct"] == 62.5
     assert result["late_flag"] is True
+
+
+@pytest.mark.parametrize("side,direction", [("sell", -1), ("buy", 1)])
+@pytest.mark.parametrize("behind", [True, False])
+def test_trend_and_reversal_edges(defaults, side, direction, behind):
+    params = apply_overrides(defaults, {
+        "FIMATHE_ZN_SIDE_MODE": "zn_behind_cr",
+        "FIMATHE_ENTRY_TRIGGER": "close_beyond_cr_edge",
+    }) if behind else defaults
+    entry = 4070 if side == "buy" else 4062
+    edge = entry if behind else entry + direction * 8
+    far = edge - direction * 16
+
+    def run(*closes):
+        bars = [Bar(START + timedelta(minutes=i*15), p, p, p, p) for i, p in enumerate(closes)]
+        return compute_fimathe(
+            bars_m15=bars, params=params, cr_input=CR, side=side,
+            spread=0.50, atr_m15=4, asof_utc=START + timedelta(hours=3),
+        ).to_dict()
+
+    initial = run(4066, edge)
+    assert initial["state"] == ("waiting" if behind else side + "_armed")
+    assert initial["trigger_level"]["price"] == edge
+    assert initial["zn"]["zn_outer_edge"] == (far if behind else edge)
+    assert initial["stop_suggestion"]["price"] == far - direction * 0.5
+    assert [t["price"] for t in initial["targets"]] == [edge + direction * n for n in (8, 16)]
+    cross = edge + direction * 2
+    triggered = run(edge, cross)
+    assert triggered["state"] == side + "_triggered"
+    assert triggered["consumed"]["trigger_close_consumed_pct"] == 25
+    if behind:
+        assert initial["cr"]["checks"]["stop_distance_from_trigger"] == 16.5
+        assert initial["cr"]["checks"]["stop_distance_from_trigger_atr_m15"] == 4.13
+        assert run(cross, far + direction, far)["state"] == side + "_triggered"
+        assert run(cross, 4066)["state_detail"]["events"][-1]["type"] == "closed_back_inside_cr"
+        breach = far - direction * 0.1
+        for result in [run(cross, breach), run(breach, cross)]:
+            assert result["state_detail"]["invalidation_reason"] == "closed_beyond_zn_outer_edge"
+            assert result["state"] == "invalidated"
+        assert not run(breach, cross)["trigger"]["occurred"]

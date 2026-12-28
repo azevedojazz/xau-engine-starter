@@ -532,6 +532,12 @@ def test_effective_enter_levels(client, factory):
             row = session.get(VerdictRow, response.json()["verdict_id"])
             assert row.stop == 4061.7
             assert (row.entry, row.target, row.target_label) == expected
+    _with_dossier(factory, "trend_entry", geometry_mode="zn_behind_cr",
+                  trigger_level__price=4077, zn__zn_outer_edge=4062)
+    trend = post(client, body(dossier_id="trend_entry", entry=...))
+    assert trend.status_code == 201
+    with factory() as session:
+        assert session.get_one(VerdictRow, trend.json()["verdict_id"]).entry == 4077
     _with_dossier(factory, "no_entry", zn__zn_outer_edge="missing")
     _with_dossier(factory, "no_stop", stop_suggestion="missing")
     _with_dossier(factory, "no_target", targets=[])

@@ -117,6 +117,7 @@ def _cr_dict(
     size: Decimal | Missing = MISSING
     package: Decimal | Missing = MISSING
     distance: Decimal | Missing = MISSING
+    trigger_distance: Decimal | Missing = MISSING
     high_count: int | Missing = MISSING
     low_count: int | Missing = MISSING
     soft_bounds: bool | Missing = MISSING
@@ -127,6 +128,7 @@ def _cr_dict(
         used.add("zn_size")
         if grid != MISSING and stop.price != MISSING:
             distance = abs(grid.outer - stop.price)
+            trigger_distance = abs(grid.trigger_level - stop.price)
         if atr != MISSING:
             used.update(("cr_size_soft_bounds", "touch_tolerance_atr", "touch_lookback_days"))
             soft_bounds = params.cr_size_soft_bounds[0] <= size / atr <= params.cr_size_soft_bounds[1]
@@ -161,6 +163,13 @@ def _cr_dict(
             "package_size": scale.output(package),
             "package_size_atr_m15": _ratio(package, atr),
             "stop_distance_from_zn_outer_atr_m15": _ratio(distance, atr),
+            **(
+                {
+                    "stop_distance_from_trigger": scale.output(trigger_distance),
+                    "stop_distance_from_trigger_atr_m15": _ratio(trigger_distance, atr),
+                }
+                if params.zn_side_mode == "zn_behind_cr" else {}
+            ),
             "h1_alignment": h1_alignment(side, trend),
             "warnings": cr_warnings,
         },
@@ -169,7 +178,7 @@ def _cr_dict(
 
 def _param_status(params: FimatheParams, cr_input: CRInput, used: set[str]) -> JsonObject:
     statuses: JsonObject = {key: params.parameters[key].status for key in STATUS_ORDER if key in used}
-    if params.zn_side_mode == "opposite_to_breakout":
+    if params.zn_side_mode != "zn_on_breakout_side":
         statuses["zn_side_mode"] = params.parameters["entry_trigger_alt"].status
         statuses["entry_trigger"] = params.parameters["entry_trigger_alt"].status
     if (params.cr_tf if cr_input.cr_tf == MISSING else cr_input.cr_tf) != Timeframe.M15:
@@ -293,7 +302,7 @@ def compute_fimathe(
         takes,
         start=start,
         valid_cr=channel != MISSING,
-        invalidate_on_return=params.invalidate_on_back_inside_zn,
+        invalidate_on_return=params.invalidate_on_back_inside_zn and params.zn_side_mode != "zn_behind_cr",
         stop_on_trigger=freeze_stop,
     )
     if history.stop != MISSING:
@@ -316,7 +325,10 @@ def compute_fimathe(
         "above_cr_high_zn_below",
         "below_cr_low_zn_above",
     ):
-        warnings.append("returned_inside_zn_after_trigger")
+        if params.zn_side_mode == "zn_behind_cr" and close_vs_zn.startswith("inside_cr"):
+            warnings.append("returned_inside_cr_after_trigger")
+        else:
+            warnings.append("returned_inside_zn_after_trigger")
     consumption, late_atr = consumed(grid, history.trigger, close, trigger_atr, params, scale)
     if history.trigger != MISSING:
         used.add("late_threshold_pct")

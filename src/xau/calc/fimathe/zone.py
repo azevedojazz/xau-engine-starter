@@ -30,6 +30,7 @@ class Grid:
     opposite_cr_edge: Decimal
     trigger_level: Decimal
     trigger_rule: str
+    protection_behind: bool
 
     def beyond_trigger(self, price: Decimal) -> bool:
         return self.direction * (price - self.trigger_level) > 0
@@ -37,8 +38,9 @@ class Grid:
     def inside_zn(self, price: Decimal) -> bool:
         return self.zn.contains(price) and price != self.inner
 
-    def beyond_opposite_cr_edge(self, price: Decimal) -> bool:
-        return self.direction * (price - self.opposite_cr_edge) < 0
+    def beyond_invalidation(self, price: Decimal) -> bool:
+        boundary = self.outer if self.protection_behind else self.opposite_cr_edge
+        return self.direction * (price - boundary) < 0
 
 
 def build_grid(channel: Channel, side: Side, params: FimatheParams, scale: PriceScale) -> Grid:
@@ -64,6 +66,7 @@ def build_grid(channel: Channel, side: Side, params: FimatheParams, scale: Price
         opposite,
         outer if vision else edge,
         "zn_outer_edge" if vision else "cr_edge",
+        params.zn_side_mode == "zn_behind_cr",
     )
 
 

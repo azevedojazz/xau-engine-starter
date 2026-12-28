@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime, timedelta
 from threading import Lock
 from time import monotonic
@@ -9,8 +10,10 @@ from typing import Literal
 
 from sqlalchemy.orm import Session
 
+from xau.collectors.alphavantage_news import collect_alphavantage
 from xau.collectors.cloud import Clock, Factory
 from xau.collectors.ff_calendar import collect_ff
+from xau.collectors.fred_macro import collect_fred
 from xau.collectors.http import HttpFetcher
 from xau.collectors.oanda import collect_oanda
 from xau.collectors.rss_news import collect_rss
@@ -22,8 +25,8 @@ from xau.services import source_status
 from xau.services.price_source import configured_cloud, resolve_price_source
 from xau.settings import Settings
 
-type Component = Literal["price", "calendar", "news"]
-COMPONENTS: tuple[Component, ...] = ("price", "calendar", "news")
+type Component = Literal["price", "calendar", "news", "fred", "alphavantage"]
+COMPONENTS: tuple[Component, ...] = ("price", "calendar", "news", "alphavantage", "fred")
 _LAZY_POOL = ThreadPoolExecutor(max_workers=len(COMPONENTS), thread_name_prefix="lazy-sync")
 _LAZY_BUDGET_S = 6.0
 _LAZY_LOCK = Lock()
@@ -60,6 +63,16 @@ def _skip_reason(
     elif component == "calendar":
         names = ["calendar.ff"]
         cooldown = timedelta(minutes=settings.sync_calendar_cooldown_minutes)
+    elif component == "fred":
+        if not settings.fred_api_key or not settings.fred_series_list:
+            return "unconfigured"
+        names = ["macro.fred"]
+        cooldown = timedelta(hours=6)
+    elif component == "alphavantage":
+        if not settings.alphavantage_api_key:
+            return "unconfigured"
+        names = ["news.alphavantage"]
+        cooldown = timedelta(minutes=90)
     else:
         if not settings.rss_feed_list:
             return "unconfigured"
@@ -70,7 +83,7 @@ def _skip_reason(
             row = session.get(SourceStatus, "calendar.ff")
             if not source_status.is_stale(row, source_status.source_rules(settings)["calendar.ff"], now):
                 return "skipped_fresh"
-        if not force and _recent(session, names, now - cooldown):
+        if (not force or component in ("fred", "alphavantage")) and _recent(session, names, now - cooldown):
             return "skipped_cooldown"
     return None
 
@@ -93,6 +106,10 @@ def _run(
             clock,
             ttl=3 * timedelta(minutes=settings.ff_refresh_minutes),
         ).ok
+    elif component == "fred":
+        ok = collect_fred(factory, fetcher, settings, clock)
+    elif component == "alphavantage":
+        ok = collect_alphavantage(factory, fetcher, settings, clock)
     else:
         keywords = load_yaml(settings.keywords_config)
         ok = collect_rss(factory, fetcher, settings.rss_feed_list, keywords, clock).ok
@@ -107,22 +124,27 @@ def sync_components(
     components: Sequence[Component] | None = None,
     force: bool = False,
     lazy: bool = False,
+    fetcher: HttpFetcher | None = None,
 ) -> dict[str, str]:
-    fetcher = HttpFetcher.from_settings(settings)
-    selected = tuple(dict.fromkeys(COMPONENTS if components is None else components))
+    fetcher = fetcher or HttpFetcher.from_settings(settings)
+    selected = tuple(dict.fromkeys(components)) if components is not None else tuple(
+        part for part in COMPONENTS
+        if (part != "fred" or settings.fred_api_key)
+        and (part != "alphavantage" or settings.alphavantage_api_key)
+    )
     if not lazy:
         return _sync_selected(factory, settings, clock, selected, force, fetcher, lazy)
 
     deadline = monotonic() + _LAZY_BUDGET_S
-    fetcher.deadline = deadline
-    fetcher.timeout_s = min(fetcher.timeout_s, 3.0)
-    fetcher.max_attempts = 1
+    bounded = replace(fetcher, deadline=deadline, timeout_s=min(fetcher.timeout_s, 3.0), max_attempts=1)
     # O timeout HTTP é por operação. Uma leitura lenta ou uma espera pela lease pode durar mais.
     results: dict[str, str] = {}
     for component in selected:
         if monotonic() >= deadline:
             break
-        future = _lazy_component(factory, settings, clock, component, force, fetcher)
+        # Se o orçamento acabar, o worker termina as séries do FRED sob a mesma lease.
+        client = fetcher if component in ("fred", "alphavantage") else bounded
+        future = _lazy_component(factory, settings, clock, component, force, client)
         try:
             results.update(future.result(timeout=max(0.0, deadline - monotonic())))
         except TimeoutError:

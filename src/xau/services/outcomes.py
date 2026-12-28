@@ -48,6 +48,8 @@ def _trigger_or_edge(f: dict[str, Any]) -> float | None:
     close = None
     if isinstance(trigger, dict) and trigger.get("occurred") is True:
         close = _field(trigger.get("bar"), "c")
+    if f.get("geometry_mode") == "zn_behind_cr":
+        return close or _field(f.get("trigger_level"), "price")
     return close or _field(f.get("zn"), "zn_outer_edge")
 
 

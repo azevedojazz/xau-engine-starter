@@ -312,7 +312,7 @@ function health(data) {
   fallback = data?.price_source_is_fallback === true || ["oanda_practice", "twelvedata"].includes(source);
   const xm = data?.price_source_is_fallback === false && ["xm_mt5", "mt5_push"].includes(source);
   const status = s => !known(s?.last_ok_utc) ? "missing" : s.stale ? "stale" : "ok";
-  const priceStatus = data?.sources?.["price." + source];
+  const priceStatus = data?.sources?.["price." + (xm ? "xm_mt5" : source)];
   const state = status(priceStatus);
   const xmLabels = { ok: "XM Live", stale: "XM Desatualizado", missing: "XM Sem dados" };
   const label = fallback ? "Nuvem Fallback" : xm ? xmLabels[state] : show(source);
@@ -839,7 +839,9 @@ function renderDelay(c, limit, openVerdict) {
   meter.replaceChildren();
   $("delayHint").textContent = (openVerdict ? "Apenas novas entradas" : "Expansão 1") + " · limite ≤ " + pct(limit);
   if (!values.some(Number.isFinite)) {
-    $("delay").textContent = "Aparece quando uma vela M15 fechar além da ZN.";
+    $("delay").textContent = dossier?.fimathe?.trigger_level?.rule === "cr_edge"
+      ? "Aparece quando uma vela M15 fechar além do CR."
+      : "Aparece quando uma vela M15 fechar além da ZN.";
     return;
   }
   const list = node("dl", "");
@@ -1755,6 +1757,7 @@ const warningLabels = {
   spread_warn: "Spread acima de 15% do tamanho do CR",
   stop_buffer_fallback: "Buffer de stop em fallback (spread ausente)",
   gap_through_zn: "Gap pulou a zona neutra (ZN)",
+  returned_inside_cr_after_trigger: "Preço voltou para dentro do CR após o gatilho",
   returned_inside_zn_after_trigger: "Preço voltou para dentro da ZN após o gatilho",
   late_atr: "Entrada atrasada pela métrica auxiliar de ATR",
   low_relative_volume_on_breakout: "Volume relativo baixo no último M15",
@@ -1921,15 +1924,17 @@ function renderManualPreview() {
   const widthTicks = highTicks - lowTicks, dir = side === "buy" ? 1 : -1;
   const width = widthTicks / 100, mid = (highTicks + lowTicks) / 200;
   const spread = dossier?.price?.spread, buffer = Number.isFinite(spread) ? spread : 0.01;
-  const edgeTicks = (dir > 0 ? highTicks : lowTicks) + dir * widthTicks;
+  const mode = field("manual", "geometry_mode")?.value || "zn_on_breakout_side";
+  const behind = mode !== "zn_on_breakout_side";
+  const edgeTicks = (dir > 0 ? highTicks : lowTicks) + (behind ? 0 : dir * widthTicks);
   const edge = edgeTicks / 100;
   const t1 = (edgeTicks + dir * widthTicks) / 100, t2 = (edgeTicks + dir * 2 * widthTicks) / 100;
   const f = dossier?.fimathe, cr = f?.cr, currentStop = f?.stop_suggestion?.price;
   const matches = samePrice(low, cr?.cr_low) && samePrice(high, cr?.cr_high) &&
-    side === f.side_resolved && Number.isFinite(currentStop);
+    side === f.side_resolved && mode === (f.geometry_mode || "zn_on_breakout_side") && Number.isFinite(currentStop);
   const frozen = matches && f.trigger?.occurred === true;
   const stopTicks = frozen ? snapTicks(String(currentStop))
-    : (dir > 0 ? lowTicks : highTicks) - dir * snapTicks(String(buffer));
+    : edgeTicks - dir * (2 * widthTicks + snapTicks(String(buffer)));
   const stop = stopTicks / 100;
   const risk = Math.abs(edgeTicks - stopTicks) / 100;
   const isFallback = usesFallback(dossier);
@@ -1937,12 +1942,13 @@ function renderManualPreview() {
   const ratio = Number.isFinite(atr) && atr > 0 ? width / atr : NaN;
   const spreadPct = Number.isFinite(spread) ? spread / width * 100 : NaN;
   const grid = node("div", "", "manual-preview-grid");
+  const anchor = behind ? "do gatilho do CR" : "da borda externa da ZN";
   for (const [label, value, title] of [
     ["Largura", "US$ " + price(width) + (Number.isFinite(ratio) ? ` (${atrLabel(ratio, isFallback)})` : "")],
-    ["ZN", price(edge)], ["Stop simulado ≈", price(stop)],
+    [behind ? "Gatilho" : "ZN", price(edge)], ["Stop simulado ≈", price(stop)],
     ["T1", price(t1)], ["T2", price(t2)],
-    ["Risco na ZN ≈", "US$ " + price(risk),
-      frozen ? "Distância da borda externa da ZN ao stop vigente" : "Estimativa na borda externa da ZN: 2 × largura do CR + buffer de spread atual"],
+    [behind ? "Risco no gatilho ≈" : "Risco na ZN ≈", "US$ " + price(risk),
+      frozen ? `Distância ${anchor} ao stop vigente` : `Estimativa a partir ${anchor}: 2 × largura do CR + buffer de spread atual`],
   ]) {
     const item = node("span", label + " ");
     if (title) item.title = title;
@@ -1980,7 +1986,7 @@ function renderDossier({ data, label, params, plan, emptyMessage } = {}) {
   const cr = f?.cr;
   const direction = sideLabel(f?.side_resolved);
   $("plan").textContent = cr?.checks.high_gt_low
-    ? `${label} · ${direction} · ${price(cr.cr_low)} – ${price(cr.cr_high)}` : show(label);
+    ? `${label} · ${direction}${f.geometry_mode ? (f.geometry_mode === "zn_on_breakout_side" ? " · Reversão" : " · Tendência") : ""} · ${price(cr.cr_low)} – ${price(cr.cr_high)}` : show(label);
   if (healthData?.price_source && data?.price_source && data.price_source !== healthData.price_source)
     $("plan").textContent += " · fonte do plano: " + data.price_source;
   $("plan").title = show(f?.marking?.plan_id);
@@ -2137,7 +2143,7 @@ function gateConditions(f, answers, side) {
   return [
     ["action_enter_p", "Ação enter · p ≥ 70%", answers && answers.action.answer === "enter" && answers.action.p >= 0.70],
     ["cr_valid", "CR válido", answers ? answers.cr_valid.answer === "yes" : f?.cr.checks.high_gt_low],
-    ["closed_beyond_zn", "Fechamento além da ZN", answers ? answers.closed_beyond_zn.answer === "yes" : f?.trigger.occurred],
+    ["closed_beyond_zn", "Fechamento além do gatilho", answers ? answers.closed_beyond_zn.answer === "yes" : f?.trigger.occurred],
     ["with_50_context", "Contexto de 50%", answers ? answers.with_50_context.answer === "yes" : f?.last_close_vs_50.confirms_side],
     ["late_no", "Sem atraso", answers ? answers.late.answer === "no" : known(late) ? !late : undefined],
     ["news_risk_max", "Risco de notícia ≤ 3", answers ? answers.news_risk.score <= 3 : Number.isFinite(risk) ? risk <= 3 : undefined],
@@ -2749,7 +2755,8 @@ async function showPlan(action) {
   }
   controls();
   $("planWarning").textContent = action.id ? "Fechar plano " + action.id + " · " + action.body.reason + "?"
-    : "Salvar " + sideLabel(action.body.side) + " · CR " + action.body.cr_low + " – " + action.body.cr_high
+    : "Salvar " + sideLabel(action.body.side) + (action.body.geometry_mode === "zn_on_breakout_side" ? " · Reversão" : " · Tendência")
+      + " · CR " + action.body.cr_low + " – " + action.body.cr_high
       + " a partir de agora? " + (action.previous ? "Substituirá " + action.previous : "Sem plano a substituir.");
   if (action.openIds.length) $("planWarning").textContent += " Atenção: " +
     (action.openIds.length === 1 ? "operação aberta " + action.openIds[0] + " continuará pendente"
@@ -2775,7 +2782,7 @@ async function activePlans(side) {
 
 $("savePlan").onclick = async () => {
   if (!canWrite() || recording || planBusy || !$("manual").reportValidity()) return;
-  const { cr_low, cr_high, side } = Object.fromEntries(new FormData($("manual")));
+  const { cr_low, cr_high, side, geometry_mode } = Object.fromEntries(new FormData($("manual")));
   if (+cr_low >= +cr_high) {
     $("planStatus").textContent = "O CR superior precisa ser maior que o inferior.";
     return;
@@ -2787,7 +2794,7 @@ $("savePlan").onclick = async () => {
   try {
     const plans = await activePlans(side);
     if (generation !== sessionGeneration) return;
-    await showPlan({ ...plans, body: { cr_mode: "manual", cr_low: +cr_low, cr_high: +cr_high, side } });
+    await showPlan({ ...plans, body: { cr_mode: "manual", cr_low: +cr_low, cr_high: +cr_high, side, geometry_mode } });
   } catch (error) {
     if (generation !== sessionGeneration) return;
     $("planStatus").textContent = message(error);
@@ -2888,7 +2895,7 @@ $("confirmPlan").onclick = async () => {
 };
 
 const questions = {
-  cr_valid: "CR válido", closed_beyond_zn: "Fechou além da ZN", with_50_context: "Contexto de 50%",
+  cr_valid: "CR válido", closed_beyond_zn: "Fechou além do gatilho", with_50_context: "Contexto de 50%",
   late: "Atraso", news_risk: "Risco de notícia", action: "Ação",
 };
 for (const [name, text] of Object.entries(questions)) {
@@ -3216,6 +3223,10 @@ $("edit").onclick = () => {
   toggle("edit", "manual", opening);
   if (opening && !manual && dossier?.fimathe.cr.checks.high_gt_low) {
     const f = dossier.fimathe;
+    const mode = field("manual", "geometry_mode");
+    if (mode) mode.value = activePlan
+      ? (f.geometry_mode || "zn_on_breakout_side")
+      : "zn_behind_cr";
     field("manual", "cr_low").value = f.cr.cr_low;
     field("manual", "cr_high").value = f.cr.cr_high;
     field("manual", "side").value = known(f.side_resolved) ? f.side_resolved : "buy";

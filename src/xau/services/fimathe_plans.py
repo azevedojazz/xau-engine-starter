@@ -72,7 +72,7 @@ def channel_from_plan(plan: FimathePlan, request: ChannelRequest) -> ChannelRequ
     params = (
         load_fimathe_params(snapshot["rules"])
         if "rules" in snapshot
-        else with_geometry(request.params, cast(GeometryMode, plan.geometry_mode))
+        else with_geometry(request.params, cast(GeometryMode, plan.geometry_mode or "zn_on_breakout_side"))
     )
     cr = CRInput(
         cr_mode=cast(CRMode, plan.cr_mode),
@@ -151,7 +151,7 @@ def plan_payload(
         "created_at": plan.created_at,
         "valid_until": plan.valid_until if plan.valid_until is not None else MISSING,
         "created_from": plan.created_from if plan.created_from is not None else MISSING,
-        "geometry_mode": plan.geometry_mode,
+        "geometry_mode": plan.geometry_mode or "zn_on_breakout_side",
         "entry_trigger_mode": plan.entry_trigger_mode,
         **plan.params_snapshot_json.get("geometry", dict.fromkeys(_GEOMETRY_FIELDS, MISSING)),
         "events": [

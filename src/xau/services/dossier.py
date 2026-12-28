@@ -35,6 +35,7 @@ from xau.services.channel import (
     snapshot_params,
 )
 from xau.services.fimathe_plans import channel_from_plan, get_plan, plan_is_active_at
+from xau.services.macro import macro_facts
 from xau.services.observation import observation
 from xau.services.price_source import CLOUD, PriceSource, m15_is_stale, resolve_price_source
 from xau.services.source_status import stale_sources_at
@@ -376,18 +377,7 @@ def build_dossier(
             ),
             "calendar": calendar,
             "news": news,
-            "macro": dict.fromkeys(
-                (
-                    "real_yield_10y_dfii10",
-                    "us10y_dgs10",
-                    "usd_broad_dtwexbgs",
-                    "vix",
-                    "cot_gold_managed_money",
-                    "dxy_intraday",
-                    "us10y_intraday",
-                ),
-                MISSING,
-            ),
+            "macro": macro_facts(session, settings, asof),
             "data_quality": _data_quality(session, settings, market, asof, warnings),
         },
         strict=settings.is_strict,

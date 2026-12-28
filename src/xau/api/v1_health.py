@@ -34,15 +34,21 @@ def health(
     now: datetime = request.app.state.clock()
     known = source_rules(settings)
     active = resolve_price_source(session, settings, now)
-    price_key = f"price.{active.source}"
+    price_key = "price.xm_mt5" if active.source == "mt5_push" else f"price.{active.source}"
+    known["price.xm_mt5"] = rule_for("price.xm_mt5", known, settings)
+    known["quote.xm_mt5"] = rule_for("quote.xm_mt5", known, settings)
     for source in (*configured_cloud(settings), active.source):
         name = f"price.{source}"
         known[name] = rule_for(name, known, settings)
         if source == "oanda_practice":
             known["quote.oanda_practice"] = rule_for("quote.oanda_practice", known, settings)
     rows = {r.source: r for r in session.scalars(select(SourceStatus))}
+    # Uma instalação antiga pode ainda receber barras com o nome padrão do endpoint.
+    legacy = rows.pop("price.mt5_push", None)
+    if active.source == "mt5_push" and legacy is not None:
+        rows["price.xm_mt5"] = legacy
     sources: dict[str, Any] = {}
-    for name in sorted(set(known) | set(rows)):
+    for name in sorted((set(known) | set(rows)) - {"price.mt5_push"}):
         row = rows.get(name)
         last_ok = row.last_ok_at if row is not None else None
         sources[name] = {

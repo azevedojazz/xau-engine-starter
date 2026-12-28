@@ -260,14 +260,14 @@ function drawLevels() {
   levels = overlays.filter(o => o.input.checked && !o.input.disabled)
     .map(o => ({ ...o, ink: color(o.tone) }));
   const edges = new Set();
-  for (const { name, prices, ink } of levels) {
+  for (const { name, prices, ink, trigger } of levels) {
     for (const p of prices) {
       // A ZN pode começar exatamente na borda do CR.
       if (prices.length === 2 && edges.has(p)) continue;
       if (prices.length === 2) edges.add(p);
       lines.push(candles.createPriceLine({
         price: p, color: ink, lineWidth: 1, axisLabelVisible: true,
-        title: prices.length === 2 ? "" : name,
+        title: prices.length === 2 ? (p === trigger ? "Gatilho" : "") : name,
         lineStyle: prices.length === 2 ? LineStyle.Solid : name === "VWAP" ? LineStyle.Dotted : LineStyle.Dashed,
       }));
     }
@@ -300,6 +300,8 @@ export function setLevels(f, vwap, registered) {
   for (const overlay of overlays) {
     const prices = f ? overlay.read(f, vwap) : [];
     overlay.prices = prices;
+    overlay.trigger = overlay.name === "CR" && f?.geometry_mode === "zn_behind_cr"
+      ? f.trigger_level?.price : undefined;
     overlay.input.disabled = !prices.length || !prices.every(Number.isFinite);
     overlay.input.parentNode.title = overlay.name === "VWAP" ? "VWAP M15 · dia UTC"
       : overlay.input.disabled ? "Sem nível no dossiê" : prices.map(price).join(" – ");

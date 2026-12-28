@@ -10,7 +10,7 @@ from typing import Literal
 
 from xau.calc.types import MISSING, Missing, Timeframe
 
-type GeometryMode = Literal["zn_on_breakout_side", "opposite_to_breakout"]
+type GeometryMode = Literal["zn_on_breakout_side", "opposite_to_breakout", "zn_behind_cr"]
 type EntryTrigger = Literal["close_beyond_zn_outer_edge", "close_beyond_cr_edge"]
 type CRMode = Literal["manual", "opening_channel"]
 type PriceBasis = Literal["manual", "wick", "body"]
@@ -175,10 +175,12 @@ def _build_params(
     def value(name: str) -> object:
         return parameters[name].value
 
-    mode: GeometryMode = _choice(value("zn_side_mode"), "zn_on_breakout_side", "opposite_to_breakout")
+    mode: GeometryMode = _choice(
+        value("zn_side_mode"), "zn_on_breakout_side", "opposite_to_breakout", "zn_behind_cr"
+    )
     configured_trigger = value("entry_trigger_alt") if alt_enabled else value("entry_trigger")
     trigger: EntryTrigger = _choice(configured_trigger, "close_beyond_zn_outer_edge", "close_beyond_cr_edge")
-    if (mode == "opposite_to_breakout") != (trigger == "close_beyond_cr_edge"):
+    if (mode != "zn_on_breakout_side") != (trigger == "close_beyond_cr_edge"):
         raise ValueError("zn_side_mode and entry_trigger must select the same geometry")
 
     basis = value("cr_price_basis")

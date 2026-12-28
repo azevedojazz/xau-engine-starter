@@ -82,7 +82,7 @@ def source_rules(settings: Settings) -> dict[str, SourceRule]:
         ),
         "calendar.ff": SourceRule(interval=timedelta(minutes=settings.ff_refresh_minutes)),
         "news.rss": SourceRule(interval=timedelta(minutes=settings.rss_refresh_minutes)),
-        "news.alphavantage": SourceRule(interval=timedelta(minutes=60)),
+        "news.alphavantage": SourceRule(interval=timedelta(minutes=90)),
         "macro.fred": SourceRule(interval=timedelta(days=1)),
     }
 

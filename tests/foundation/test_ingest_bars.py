@@ -196,7 +196,7 @@ def test_duplicate_and_h1_preserve_price_status(client: TestClient, app: FastAPI
         status = session.get(SourceStatus, "price.mt5_push")
         assert status.last_ok_at == start and status.last_error is None
     health = client.get("/v1/health", headers=hdr("read")).json()
-    assert health["status"] == "degraded" and health["sources"]["price.mt5_push"]["stale"]
+    assert health["status"] == "degraded" and health["sources"]["price.xm_mt5"]["stale"]
 
 
 def test_concurrent_identical_ingest(client: TestClient) -> None:

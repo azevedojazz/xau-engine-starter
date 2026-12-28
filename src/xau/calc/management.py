@@ -57,11 +57,14 @@ def evaluate_management(
 
     position = fimathe.get("last_close_vs_zn", MISSING)
     if isinstance(position, str) and position != MISSING:
-        result["closed_back_inside_zn"] = position not in (
-            "beyond_zn_outer_edge",
-            "above_cr_high_zn_below",
-            "below_cr_low_zn_above",
-        )
+        if fimathe.get("geometry_mode") == "zn_behind_cr":
+            result["closed_back_inside_zn"] = position == "inside_zn"
+        else:
+            result["closed_back_inside_zn"] = position not in (
+                "beyond_zn_outer_edge",
+                "above_cr_high_zn_below",
+                "below_cr_low_zn_above",
+            )
     trigger = fimathe.get("trigger")
     candle = trigger.get("bar") if isinstance(trigger, dict) else None
     entry = candle.get("c") if isinstance(candle, dict) else None

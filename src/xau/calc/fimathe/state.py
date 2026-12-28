@@ -134,14 +134,18 @@ def _after_trigger(
         history.event(event, time)
         trigger.retested = True
 
-    if grid.beyond_opposite_cr_edge(row.c):
-        history.invalidate("closed_beyond_opposite_cr_edge", time)
+    if grid.beyond_invalidation(row.c):
+        reason = "closed_beyond_zn_outer_edge" if grid.protection_behind else "closed_beyond_opposite_cr_edge"
+        history.invalidate(reason, time)
     elif inside_cr or inside_zn:
         history.return_rule_used = True
         if invalidate_on_return:
             history.invalidate("closed_back_inside_zn", time)
         elif not history.previous_return:
-            history.event("closed_back_inside_zn", time)
+            event = (
+                "closed_back_inside_cr" if grid.protection_behind and inside_cr else "closed_back_inside_zn"
+            )
+            history.event(event, time)
     history.previous_return = inside_cr or inside_zn
 
 
@@ -171,6 +175,9 @@ def evaluate(
         if history.state != "invalidated" and not previous_beyond and grid.beyond_trigger(row.o):
             history.gap = True
         if history.trigger == MISSING:
+            if grid.protection_behind and grid.beyond_invalidation(row.c):
+                history.invalidate("closed_beyond_zn_outer_edge", time)
+                break
             favorable = row.h if grid.direction == 1 else row.l
             _before_trigger(history, grid, row, time, favorable)
             if history.trigger != MISSING:
