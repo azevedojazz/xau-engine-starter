@@ -159,24 +159,26 @@
       <div>
         <h2>Contexto do rompimento · M15</h2>
         <div id="breakoutFacts"></div>
+      </div>
+      <div>
         <h2>H1 · EMA20/50 e EMA50/200</h2>
         <b id="doubleH1"></b>
         <small class="muted">Leitura exploratória no M15. Não altera a entrada.</small>
       </div>
-      <div id="strengthComparison"></div>
     </section>
     <div class="cards">
       <section class="panel">
         <h2>Volume · RVOL</h2>
-        <small class="muted">M15</small>
+        <small class="muted">M15 · execução</small>
         <div class="line"><strong id="rvol">—</strong><span class="badge" id="volumeRegime"></span></div>
         <b class="reference" id="volumeRef"></b>
         <svg id="volumeMeter" viewBox="0 0 200 22" aria-hidden="true"></svg>
         <small class="scale"><span>Fraco</span><span>Média 1,0x</span><span>Forte</span></small>
+        <div class="periods" id="volumePeriods"></div>
       </section>
       <section class="panel">
         <h2>Volatilidade · ATR</h2>
-        <small class="muted">M15</small>
+        <small class="muted">M15 · execução</small>
         <div class="line">
           <strong id="atr">—</strong><span class="badge" id="volatility"></span>
           <svg id="spark" viewBox="0 0 96 28" role="img" aria-label="Histórico de ATR relativo M15"></svg>
@@ -184,10 +186,11 @@
         <b class="reference" id="atrRef"></b>
         <svg id="atrMeter" viewBox="0 0 200 14" aria-hidden="true"></svg>
         <small class="scale"><span>Comprimida</span><span>Normal</span><span>Expandindo</span></small>
+        <div class="periods" id="atrPeriods"></div>
       </section>
       <section class="panel">
         <h2>Direção e força · ADX</h2>
-        <small class="muted">M15</small>
+        <small class="muted">M15 · execução</small>
         <div class="line"><strong id="adx">—</strong><span class="badge" id="strength"></span></div>
         <svg id="diMeter" viewBox="0 0 200 6" aria-hidden="true"></svg>
         <div class="line direction">
@@ -195,6 +198,7 @@
           <b class="negative" id="minusDi"></b>
         </div>
         <small id="diBias"></small>
+        <div class="periods" id="adxPeriods"></div>
       </section>
       <section class="panel">
         <h2>Impulso do candle · Corpo / ATR</h2>
@@ -202,6 +206,7 @@
         <small id="bodySource"></small>
         <svg id="bodyMeter" viewBox="0 0 200 22" aria-hidden="true"></svg>
         <small class="scale body-scale"><span>0%</span><span>Firme 60%</span><span>100%</span></small>
+        <div class="periods" id="bodyPeriods"></div>
       </section>
       <section class="panel">
         <h2>Notícias e calendário</h2>

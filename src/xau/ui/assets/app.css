@@ -367,8 +367,23 @@ footer { padding: 20px 0 32px; line-height: 2 }
 #filterSummary h3 { margin: 12px 0 4px }
 .reference:empty { display: none }
 .filter-grid article { border-top: 1px solid var(--line); padding: 8px 0 }
-#breakoutFacts + h2, #frozenFacts .strength-panel { margin-top: 12px }
-#strengthComparison:empty { display: none }
+#frozenFacts .strength-panel { margin-top: 12px }
+.periods:empty { display: none }
+.periods { margin-top: auto; font-size: 13px }
+.period-line {
+  display: grid; align-items: baseline; gap: 2px 8px;
+  grid-template-columns: auto 1fr auto; padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.period-line:last-child { padding-bottom: 0 }
+.period-line > b:first-child { color: var(--accent) }
+.period-line > b:nth-child(2) { text-align: right; font-size: 15px }
+.period-line > span { min-width: 80px; text-align: right }
+#adxPeriods .period-line > span { min-width: 52px }
+.period-line > small { grid-column: 1 / -1; font-size: 12px }
+.period-line > small + small { grid-row: 2; grid-column: 2 / -1; text-align: right }
+.period-line > small:first-of-type { grid-row: 2; grid-column: 1 / 2; white-space: nowrap }
+.period-line > .period-note { grid-column: 2 / -1; color: var(--muted) }
 .strength-panel { max-width: 650px }
 .strength-panel table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 13px }
 .strength-panel :is(th, td) { text-align: right; padding: 6px 0; border-bottom: 1px solid var(--line) }
@@ -377,5 +392,8 @@ footer { padding: 20px 0 32px; line-height: 2 }
 .strength-panel table small { font-size: 11px; font-weight: 400 }
 .strength-panel td:last-child { font-weight: 600 }
 @media (max-width: 360px) {
+  #adxPeriods .period-line { column-gap: 5px }
+  #adxPeriods .period-line > b:nth-child(2) { font-size: 13px }
+  #adxPeriods .period-line > small { font-size: 11px }
   .strength-panel table { font-size: 12px }
 }

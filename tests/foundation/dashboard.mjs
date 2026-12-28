@@ -668,16 +668,21 @@ get("filter").value = "all";
 const observed = { asof_utc: "2026-12-10T18:00:00Z", atr: 1.3999, rvol: 2, body_source: "last",
   strength: {
     m15: { status: "ok", adx: 15.12, plus_di: 18.18, minus_di: 21.11, direction: "sell" },
-    h1: { status: "ok", adx: 34, plus_di: 30, minus_di: 15, direction: "buy" },
+    h1: { status: "ok", close_utc: to, adx: 34, plus_di: 30, minus_di: 15, direction: "buy" },
     h4: { status: "stale", close_utc: to },
   },
   h1_direction: "buy", h1_close_utc: to, body_atr: 0.6225, rvol_alert: true, filters: { atr: true, rvol: true, h1: true } };
-app.cards({ ...currentDossier, observation: observed });
-const pressure = get("strengthComparison").firstChild;
-assert.match(pressure.children[2].textContent, /divergentes/);
-assert.equal(pressure.children[1].children[1].children[4].textContent, "Venda");
-assert.equal(pressure.children[1].children[2].children[4].textContent, "Compra");
-assert.equal(pressure.children[1].children[3].children[1].textContent, "Vela desatualizada");
+const context = { rvol_20: 1.55, volume_regime: "high", atr_ratio_20: 0.73, volatility_regime: "compressed", body_atr: 0.75 };
+app.cards({ ...currentDossier, observation: observed, trend: { h1: context, h4: context } });
+assert.match(get("adxPeriods").children[2].textContent, /divergentes/);
+assert.equal(get("adxPeriods").firstChild.children[2].textContent, "Compra");
+assert.match(get("adxPeriods").firstChild.children[4].textContent, /\+DI 30.*−DI 15/);
+assert.equal(get("bodyPeriods").firstChild.children[1].textContent, "75%");
+assert.equal(get("atrPeriods").firstChild.children[2].textContent, "Comprimida");
+assert.equal(get("volumePeriods").firstChild.children[2].textContent, "Forte");
+for (const id of ["adxPeriods", "atrPeriods", "bodyPeriods", "volumePeriods"]) {
+  assert.equal(get(id).children[1].children[1].textContent, "Vela desatualizada");
+}
 assert.match(get("doubleH1").textContent, /Alta.*a favor da compra/);
 assert.match(get("doubleH1").textContent, /fechamento .*\sBRT/);
 assert.match(get("breakoutFacts").children[2].textContent, /62,25%/);
@@ -698,7 +703,9 @@ assert.match(get("atrRef").textContent, /^Sem dados/);
 app.cards(currentDossier);
 assert.equal(get("volumeRef").classList.contains("outside"), false);
 assert.equal(get("breakoutFacts").children.length, 0);
-assert.equal(get("strengthComparison").children.length, 0);
+for (const id of ["adxPeriods", "atrPeriods", "bodyPeriods", "volumePeriods"]) {
+  assert.equal(get(id).children.length, 0);
+}
 assert.match(get("frozenFacts").children[4].children[2].textContent, /divergentes/);
 assert.equal(get("doubleH1").textContent, "");
 assert.match(get("frozenFacts").children[3].textContent, /Baixa.*contra a compra/);

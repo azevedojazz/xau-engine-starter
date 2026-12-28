@@ -72,6 +72,13 @@ vendedora se −DI > +DI e neutra no empate, usando as duas casas exibidas.
 As leituras podem divergir entre períodos ou das médias móveis. Nenhuma
 divergência muda o gate, as saídas ou a gestão.
 
+Os cartões de RVOL, ATR relativo, ADX e corpo/ATR mantêm o M15 em destaque.
+Cada cartão compara H1 e H4 abaixo da escala, com as velas fechadas da própria
+série. Os dados vêm de `trend.h1` e `trend.h4`. O corpo M15 pode se referir
+ao gatilho identificado no cartão. Em H1 e H4 vale sempre a última vela fechada.
+As faixas experimentais continuam exclusivas do M15. Histórico insuficiente
+para um indicador não oculta os demais.
+
 O cálculo exige pelo menos 28 velas. Um fechamento com idade de um período
 inteiro ou mais no instante do dossiê é marcado como desatualizado. Horário
 futuro, ausente ou sem fuso não serve para comparação. O Diário não preenche

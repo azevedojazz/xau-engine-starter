@@ -93,8 +93,12 @@ def test_ui_public_and_isolated(client: TestClient) -> None:
     assert "Sem saída auto em clímax/ZN · encerrar &lt; 17h NY" in criteria[-1]
     assert "Alvo de referência: T2 (offset 0) · T1 mantido para comparação na calibração." in response.text
     cards = response.text.split('<div class="cards">', 1)[1].split("<details", 1)[0]
-    for panel in cards.split('<section class="panel">')[1:4]:
-        assert re.search(r'</h2>\s*<small class="muted">M15</small>', panel)
+    indicators = cards.split('<section class="panel">')[1:5]
+    for panel in indicators[:3]:
+        assert re.search(r'</h2>\s*<small class="muted">M15 · execução</small>', panel)
+    for panel, metric in zip(indicators, ("volume", "atr", "adx", "body"), strict=True):
+        assert f'<div class="periods" id="{metric}Periods"></div>' in panel
+    assert 'id="strengthComparison"' not in response.text
     assert cards.count('<section class="panel">') == 6
     assert re.findall(r"<h2>(.*?)</h2>", cards) == [
         "Volume · RVOL",

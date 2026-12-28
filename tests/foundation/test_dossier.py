@@ -830,6 +830,9 @@ def test_double_h1_closed_asof_and_source(client: TestClient, app: FastAPI) -> N
     assert after["observation"]["h1_direction"] == "buy"
     assert after["observation"]["h1_close_utc"] == end.strftime("%Y-%m-%dT%H:%M:%SZ")
     assert after["observation"]["strength"]["h1"]["direction"] == "buy"
+    assert after["trend"]["h1"]["atr_ratio_20"] == 1
+    assert after["trend"]["h1"]["rvol_20"] == 1
+    assert after["trend"]["h1"]["body_atr"] == 0
     assert after["observation"]["filters"]["h1"] is True
     assert after["trend"]["h1"]["state"] == MISSING
     assert before["fimathe"] == after["fimathe"]
@@ -841,7 +844,11 @@ def test_strength_h4_only_uses_closed_bars_from_selected_feed(client: TestClient
     _seed(app, *bars[1:], {**bars[0], "source": "twelvedata"}, _row(end, 5000, "H4"))
     assert _dossier(client, **MANUAL)["observation"]["strength"]["h4"]["status"] == "unavailable"
     _seed(app, bars[0])
-    obs = _dossier(client, **MANUAL)["observation"]
+    result = _dossier(client, **MANUAL)
+    obs = result["observation"]
+    assert result["trend"]["h4"]["rvol_20"] == 1
+    assert result["trend"]["h4"]["atr_ratio_20"] == MISSING
+    assert result["trend"]["h4"]["body_atr"] == 0
     assert obs["strength"]["h4"]["direction"] == "sell"
     assert obs["strength"]["h4"]["adx"] == 100
     assert obs["filters"]["di_h4"] is False
