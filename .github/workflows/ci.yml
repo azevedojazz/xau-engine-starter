@@ -1,0 +1,49 @@
+name: CI
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: xau-engine-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      UV_LOCKED: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Install dependencies
+        run: uv sync --locked --dev
+      - name: JavaScript checks
+        run: |
+          node --check src/xau/ui/assets/app.js
+          node --check src/xau/ui/assets/chart.js
+          node --check tests/foundation/dashboard.mjs
+          node tests/foundation/dashboard.mjs
+      - name: Lint and typecheck
+        run: |
+          uv run ruff check .
+          uv run mypy
+          uv run mypy src/xau
+      - name: Tests and Fimathe coverage
+        run: uv run pytest -p no:warnings --cov=xau.calc.fimathe --cov-branch --cov-report=term-missing --cov-fail-under=100

@@ -101,6 +101,34 @@ def test_render_blueprint_and_sync_workflow_valid() -> None:
     assert "onrender.com" not in wf_raw
 
 
+def test_ci_workflow_valid() -> None:
+    raw = (ROOT / ".github/workflows/ci.yml").read_text("utf-8")
+    wf = yaml.safe_load(raw)
+    assert wf["permissions"] == {"contents": "read"}
+    triggers = wf.get("on", wf.get(True))
+    assert triggers["push"] == {"branches": ["main"]}
+    assert triggers["pull_request"] == {"branches": ["main"]}
+    assert "workflow_dispatch" in triggers
+    assert wf["concurrency"] == {
+        "group": "xau-engine-ci-${{ github.ref }}",
+        "cancel-in-progress": "${{ github.ref != 'refs/heads/main' }}",
+    }
+    job = wf["jobs"]["check"]
+    assert job["runs-on"] == "ubuntu-latest"
+    commands = "\n".join(step["run"] for step in job["steps"] if "run" in step)
+    assert job["env"]["UV_LOCKED"] == "true"
+    assert "uv sync --locked --dev" in commands
+    assert "node --check" in commands
+    assert "node tests/foundation/dashboard.mjs" in commands
+    assert "uv run ruff check ." in commands
+    assert "uv run mypy" in commands.splitlines()
+    assert "uv run mypy src/xau" in commands
+    assert "uv run pytest" in commands
+    assert "--cov-fail-under=100" in commands
+    assert "onrender.com" not in raw
+    assert "secrets." not in raw
+
+
 def test_calendar_sync_workflow() -> None:
     raw = (ROOT / ".github/workflows/sync-calendar.yml").read_text("utf-8")
     wf = yaml.safe_load(raw)
