@@ -19,7 +19,7 @@ PASSWORD = "teste-senha+&á"
 SECRET = "secret-ui-session"
 FORM = {"password": PASSWORD, "remember": "1"}
 XHR = {"X-Requested-With": "xau-ui"}
-ASSETS = ("app.js", "app.css", "gradient.js", "chart.js", "lightweight-charts.standalone.production.js")
+ASSETS = ("app.js", "app.css", "chart.js", "lightweight-charts.standalone.production.js")
 
 
 @pytest.fixture
@@ -46,7 +46,7 @@ def test_public(client: TestClient) -> None:
         "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     )
     assert "Acesso restrito" in page.text and "Manter conectado por 7 dias" in page.text
-    for term in ("Fimathe", "RVOL", "ADX", "CR", "ZN", "app.js", "chart.js", "bgCanvas", "<script"):
+    for term in ("Fimathe", "RVOL", "ADX", "CR", "ZN", "app.js", "chart.js", "indicadores", "<script"):
         assert term not in page.text
     for asset in (*ASSETS, "lightweight-charts.NOTICE.txt", "lightweight-charts.LICENSE.txt"):
         denied = client.get("/ui/assets/" + asset)
@@ -131,7 +131,7 @@ def test_login_logout(client: TestClient) -> None:
         assert flag in cookie
     assert "Secure" not in cookie
     page = client.get("/ui")
-    assert "bgCanvas" in page.text and page.headers["content-security-policy"] == CSP
+    assert "indicadores" in page.text and page.headers["content-security-policy"] == CSP
     assert page.headers["cache-control"] == "no-store"
     for asset in ASSETS:
         response = client.get("/ui/assets/" + asset)
@@ -209,4 +209,4 @@ def test_schema_and_disabled(client: TestClient, app: FastAPI, settings: Setting
     client.cookies.clear()
     assert client.get("/ui/session").json() == {"gate_enabled": False, "authenticated": True}
     assert client.post("/ui/login", follow_redirects=False).status_code == 303
-    assert "bgCanvas" in client.get("/ui").text
+    assert "indicadores" in client.get("/ui").text

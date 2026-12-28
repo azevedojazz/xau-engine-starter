@@ -9,19 +9,27 @@
   <link rel="apple-touch-icon" href="/ui/assets/apple-touch-icon.png">
   <link rel="stylesheet" href="/ui/assets/app.css">
   <script defer src="/ui/assets/lightweight-charts.standalone.production.js"></script>
-  <script type="module" src="/ui/assets/gradient.js"></script>
   <script type="module" src="/ui/assets/app.js"></script>
 </head>
 <body>
-  <canvas id="bgCanvas" aria-hidden="true"></canvas>
   <header>
     <div class="wrap line">
       <h1><svg width="32" height="24" viewBox="0 0 32 24" aria-hidden="true">
         <path fill="currentColor" d="M0 21 8 5h6L6 21zm10 0L20 1h6L16 21zm10 0 6-12 6 12z"/>
       </svg>XAU Engine</h1>
-      <div class="line end">
-        <button id="theme">Tema claro</button>
-        <button id="access" aria-expanded="true" aria-controls="credentials">Chave da API</button>
+      <nav aria-label="Atalhos do painel">
+        <a href="#operacao" aria-current="location"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2v4m0 6v4M10 4v5m0 6v3M16 1v3m0 6v4M2 6h4v6H2zM8 9h4v6H8zM14 4h4v6h-4z"/></svg>Operação</a>
+        <a href="#indicadores"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M1 11h4l3-8 4 14 3-8 2 2h2"/></svg>Indicadores</a>
+        <a href="#diario" id="journalLink"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="2" width="14" height="16" rx="2"/><path d="M7 2v16m3-11h4m-4 4h3"/></svg>Diário</a>
+      </nav>
+      <div class="line end tools">
+        <button id="theme" aria-label="Tema claro" title="Tema claro">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="4"/><path d="M10 1v2m0 14v2M1 10h2m14 0h2M4 4l1 1m10 10 1 1M4 16l1-1M15 5l1-1"/></svg>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M17 12A8 8 0 0 1 8 3a7 7 0 0 0 9 9Z"/></svg>
+        </button>
+        <button id="access" aria-expanded="true" aria-controls="credentials" aria-label="Chave da API" title="Chave da API">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 12a5 5 0 1 0-2-2l-6 6v2h4v-2h2v-2Z"/><circle cx="14" cy="6" r="1"/></svg>
+        </button>
         <button id="logout" type="button" hidden>Sair</button>
       </div>
     </div>
@@ -36,6 +44,7 @@
       <button type="button" id="clear">Limpar chave</button>
     </form>
     <p id="error" class="error" role="alert"></p>
+    <h2 class="section-title" id="operacao" tabindex="-1">Operação</h2>
     <section id="decision" data-tone="neutral" class="panel">
       <div class="line toolbar">
         <span class="badge" id="source">Fonte —</span><span class="badge" id="session">Sessão —</span>
@@ -159,22 +168,8 @@
       <p class="error" id="dossierError" role="alert"></p>
     </section>
 
+    <h2 class="section-title" id="indicadores" tabindex="-1">Indicadores</h2>
     <div class="cards">
-      <section class="panel">
-        <div class="indicator-head">
-          <h2>Volume · RVOL</h2><small>M15</small>
-          <button id="volumeInfo" aria-expanded="false" aria-controls="volumeHelp" aria-label="Como ler o volume"></button>
-        </div>
-        <div class="line"><strong id="rvol">—</strong><span class="badge" id="volumeRegime"></span></div>
-        <small class="gold" id="volumeAlert"></small>
-        <svg id="volumeMeter" viewBox="0 2 200 15" aria-hidden="true"></svg>
-        <div class="reference-band minimum" aria-hidden="true"><span>≥ 0,80×</span></div>
-        <small class="scale"><span>0</span><span>1× média</span><span>2×+</span></small>
-        <div class="indicator-help" id="volumeHelp" hidden>
-          Volume de ticks em relação à média de 20 velas. A seta indica a referência experimental de 0,80× em diante.
-          <b class="reference" id="volumeRef"></b>
-        </div>
-      </section>
       <section class="panel">
         <div class="indicator-head">
           <h2>Volatilidade · ATR</h2><small>M15</small>
@@ -185,12 +180,38 @@
           <svg id="spark" viewBox="0 0 96 28" role="img" aria-label="Histórico de ATR relativo M15"></svg>
         </div>
         <svg id="atrMeter" viewBox="0 2 200 15" aria-hidden="true"></svg>
-        <div class="reference-band" aria-hidden="true"><span>0,80×</span><span>1,40×</span></div>
-        <small class="scale"><span>Comprimida</span><span>Normal</span><span>Expandindo</span></small>
+        <small class="scale atr-scale"><span>0</span><span>0,80</span><span>1,25</span><span>2×+</span></small>
+        <div class="study"><span>Faixa do estudo · 0,80× a 1,40×</span><b id="atrRef"></b></div>
         <div class="indicator-help" id="atrHelp" hidden>
           ATR em relação à média de 20 leituras. O azul indica volatilidade normal de 0,80× a 1,25×.
-          O colchete marca a faixa experimental de 0,80× a 1,40×.
-          <b class="reference" id="atrRef"></b>
+          O estudo compara rompimentos dentro e fora da faixa experimental, sem alterar a entrada.
+        </div>
+        <details id="atrLab">
+          <summary>Simular ATR</summary>
+          <label for="atrSlider">Simulação independente do M15</label>
+          <input id="atrSlider" type="range" min="0" max="2" step="0.0001" value="1.3">
+          <output id="atrExample" for="atrSlider"></output>
+          <div class="line" id="atrPresets">
+            <button type="button" data-ratio="0.7721">0,7721×</button>
+            <button type="button" data-ratio="1.30">1,30×</button>
+            <button type="button" data-ratio="1.50">1,50×</button>
+          </div>
+        </details>
+      </section>
+      <section class="panel">
+        <div class="indicator-head">
+          <h2>Volume · RVOL</h2><small>M15</small>
+          <button id="volumeInfo" aria-expanded="false" aria-controls="volumeHelp" aria-label="Como ler o volume"></button>
+        </div>
+        <div class="line"><strong id="rvol">—</strong><span class="badge" id="volumeRegime"></span>
+          <svg id="volumeSpark" viewBox="0 0 96 28" role="img" aria-label="Histórico de RVOL M15"></svg>
+        </div>
+        <small class="gold" id="volumeAlert"></small>
+        <svg id="volumeMeter" viewBox="0 2 200 15" aria-hidden="true"></svg>
+        <small class="scale"><span>0</span><span>1× média</span><span>2×+</span></small>
+        <div class="study"><span>Faixa do estudo · ≥ 0,80×</span><b id="volumeRef"></b></div>
+        <div class="indicator-help" id="volumeHelp" hidden>
+          Volume de ticks em relação à média de 20 velas. A referência experimental não altera a entrada.
         </div>
       </section>
       <section class="panel">
@@ -240,7 +261,7 @@
     </div>
 
     <details id="gate">
-      <summary>Gate · gate.fimathe.v2 e avisos</summary>
+      <summary>Condições e avisos · Gate M15</summary>
       <h3 id="state">—</h3>
       <dl class="metrics">
         <div><dt>Fechos na ZN</dt><dd id="closes">—</dd></div>
@@ -253,8 +274,9 @@
       <dl class="metrics" id="trend"></dl>
       <dl class="facts" id="context"></dl>
     </details>
+    <h2 class="section-title" id="diario" tabindex="-1">Diário</h2>
     <details id="verdicts">
-      <summary>Vereditos</summary>
+      <summary>Vereditos e resultados</summary>
       <div id="journal" hidden>
         <div class="line"><h2>Registrar decisão</h2><button id="prepare">Preparar registro</button></div>
         <form id="record" hidden>
@@ -278,10 +300,10 @@
       <p id="recordStatus" role="status"></p>
       <div class="line">
         <h2>Vereditos <span>· 7 dias</span></h2>
-        <label class="end">Ação <select id="filter"><option value="all">Todas</option><option>enter</option><option>wait_retest</option><option>pass</option></select></label>
+        <label class="end">Ação <select id="filter"><option value="all">Todas</option><option value="enter">Entrada</option><option value="wait_retest">Aguardar reteste</option><option value="pass">Passar</option></select></label>
       </div>
       <p class="error" id="verdictError" role="alert"></p>
-      <div class="scroll"><table>
+      <div class="scroll"><table id="historyTable">
         <thead><tr><th>Veredito</th><th>Data · BRT</th><th>Lado</th><th>Ação</th><th>Prob.</th><th>Gate</th><th>Resultado (R)</th></tr></thead>
         <tbody id="rows"></tbody>
       </table></div>
@@ -356,7 +378,7 @@
         <tbody id="health"></tbody>
       </table></div>
     </details>
-    <footer>Horários em BRT (UTC−03:00) ·
+    <footer><a class="back-top" href="#operacao">Voltar ao topo ↑</a>Horários em BRT (UTC−03:00) ·
       <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™</a>
       © 2025 TradingView, Inc. · <a href="/ui/assets/lightweight-charts.LICENSE.txt">LICENSE · Apache 2.0</a> ·
       <a href="/ui/assets/lightweight-charts.NOTICE.txt">NOTICE</a>

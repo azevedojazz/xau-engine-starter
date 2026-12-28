@@ -1,23 +1,6 @@
 const $ = id => document.getElementById(id);
 const samePrice = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.round(a * 100) === Math.round(b * 100);
-const PALETTES = {
-  light: {
-    panel: "#ffffff", muted: "#546379", line: "#dce2e9",
-    accent: "#1662b5", positive: "#087454", negative: "#b83242",
-    gold: "#935907", zone: "#3771b3", vwap: "#8756ae",
-    up: "#09826f", down: "#cd4751", quiet: "#d4dbe5", normal: "#8b9cb2",
-  },
-  dark: {
-    panel: "#0e1420", muted: "#a4b4c8", line: "#243044",
-    accent: "#73b6ff", positive: "#55dcb1", negative: "#ff8994",
-    gold: "#f2bd67", zone: "#7faeff", vwap: "#c99af7",
-    up: "#33c3a6", down: "#ef6875", quiet: "#39485c", normal: "#7188a3",
-  },
-};
-const color = name => {
-  const mode = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-  return PALETTES[mode][name] ?? getComputedStyle(document.documentElement).getPropertyValue("--" + name).trim();
-};
+const color = name => getComputedStyle(document.documentElement).getPropertyValue("--" + name).trim();
 const number = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const price = value => Number.isFinite(value) ? number.format(value) : "—";
 
@@ -48,7 +31,7 @@ const chart = createChart($("chart"), {
 const candles = chart.addSeries(CandlestickSeries, { borderVisible: false });
 const volume = chart.addSeries(HistogramSeries, {
   priceLineVisible: false, lastValueVisible: false,
-  priceFormat: { type: "custom", minMove: 0.01, formatter: value => price(value) + "x" },
+  priceFormat: { type: "custom", minMove: 0.01, formatter: value => price(value) + "×" },
   autoscaleInfoProvider(original) {
     const info = original();
     if (info?.priceRange) info.priceRange.maxValue = Math.max(1.2, info.priceRange.maxValue);
@@ -327,7 +310,8 @@ export function setLevels(f, vwap, registered) {
 
 export function theme(dark) {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
-  $("theme").textContent = dark ? "Tema claro" : "Tema escuro";
+  $("theme").title = dark ? "Tema claro" : "Tema escuro";
+  $("theme").setAttribute("aria-label", $("theme").title);
   chart.applyOptions({
     layout: { background: { color: color("panel") }, textColor: color("muted") },
     grid: { vertLines: { visible: false }, horzLines: { color: color("line") } },

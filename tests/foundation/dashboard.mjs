@@ -129,9 +129,15 @@ const chart = {
   removePane(index) { assert.equal(index, 2); panes.pop(); },
 };
 const chartCode = readFileSync(new URL("../../src/xau/ui/assets/chart.js", import.meta.url), "utf8");
+const styles = readFileSync(new URL("../../src/xau/ui/assets/app.css", import.meta.url), "utf8");
+function themeColors() {
+  const root = document.documentElement.dataset.theme === "dark" ? ':root[data-theme="dark"]' : ":root";
+  const palette = styles.split(root + " {")[1].split("}")[0];
+  return { getPropertyValue: name => palette.split(name + ": ")[1]?.split(";")[0] ?? "" };
+}
 const charts = runInNewContext(chartCode.replaceAll("export ", "") + "\n({ indicators, setBars, setLevels, resetZoom, theme, price })", {
   document, LightweightCharts: { createChart: (_, options) => { assert.equal(options.layout.panes.enableResize, false); return chart; }, LineStyle: { Solid: 0 }, LineSeries: "Line" },
-  getComputedStyle: () => ({ getPropertyValue: name => name }),
+  getComputedStyle: themeColors,
 });
 const { indicators } = charts;
 const code = readFileSync(new URL("../../src/xau/ui/assets/app.js", import.meta.url), "utf8");
@@ -690,11 +696,21 @@ for (const id of ["volume", "atr", "adx", "body"]) {
   info.onclick();
   assert.equal(help.hidden, true);
 }
-assert.equal(get("volumeRef").textContent, "Dentro da referência");
+assert.equal(get("volumeRef").textContent, "Dentro");
 assert.equal(get("volumeMeter").children[1].attrs.width, "200");
+for (const [value, regime, status] of [
+  ["0.7721", "Comprimida", "Fora"], ["0.8", "Normal", "Dentro"], ["1.25", "Normal", "Dentro"],
+  ["1.3", "Expandindo", "Dentro"], ["1.4", "Expandindo", "Dentro"], ["1.4001", "Expandindo", "Fora"],
+]) {
+  get("atrSlider").value = value;
+  get("atrSlider").oninput();
+  assert.ok(get("atrExample").textContent.includes(regime + " · " + status));
+}
+get("atrPresets").onclick({ target: { dataset: { ratio: "1.30" } } });
+assert.match(get("atrExample").textContent, /1,30× · Expandindo · Dentro/);
 assert.equal(get("atr").textContent, "1,3999×");
 assert.equal(Number(get("atrMeter").children[3].attrs.cx), observed.atr * 100);
-assert.equal(get("atrRef").textContent, "Dentro da referência");
+assert.equal(get("atrRef").textContent, "Dentro");
 assert.match(get("volumeAlert").textContent, /1,80×/);
 for (const [atr, regime, label, inside] of [
   [0.7721, "compressed", "Comprimida", false], [0.8, "normal", "Normal", true],
@@ -704,7 +720,7 @@ for (const [atr, regime, label, inside] of [
   app.cards({ ...currentDossier, volatility: { atr_ratio_20: atr, volatility_regime: regime },
     observation: { ...observed, atr, filters: { atr: inside } } });
   assert.equal(get("volatility").textContent, label);
-  assert.equal(get("atrRef").classList.contains("outside"), !inside);
+  assert.equal(get("atrRef").classList.contains("gold"), !inside);
   const [weak, normal, expanding, marker] = get("atrMeter").children;
   assert.deepEqual([weak, normal, expanding].map(el => el.attrs.x), ["0", "80", "125"]);
   assert.equal(Number(marker.attrs.cx), atr * 100);
@@ -726,7 +742,7 @@ app.cards({ ...currentDossier, observation: { ...observed, rvol: 0.76, rvol_aler
 assert.match(get("volumeRef").textContent, /^Fora/);
 assert.match(get("atrRef").textContent, /^Sem dados/);
 app.cards(currentDossier);
-assert.equal(get("volumeRef").classList.contains("outside"), false);
+assert.equal(get("volumeRef").classList.contains("gold"), false);
 assert.equal(get("diReadings").children.length, 0);
 assert.equal(get("volumeAlert").textContent, "");
 assert.equal(get("adxPeriods").children.length, 0);
@@ -1061,7 +1077,7 @@ assert.equal(get("filterSummary").children.length, 0);
   const retryList = delayNext("verdicts?limit=20&order=desc");
   lateList(reply({ verdicts: [open] }));
   await tick();
-  assert.equal(get("rows").firstChild.children[3].firstChild, "enter · atualizando…");
+  assert.equal(get("rows").firstChild.children[3].firstChild, "Atualizando…");
   assert.equal(deferred.has("/v1/verdicts?limit=20&order=desc"), false);
   retryList(reply({ verdicts: [] }));
   await pendingList;
@@ -1071,25 +1087,25 @@ assert.equal(get("filterSummary").children.length, 0);
   await app.loadVerdicts();
   await tick();
   assert.equal(openCalls, count + 1);
-  assert.equal(get("rows").firstChild.children[3].firstChild, "enter · atualizando…");
+  assert.equal(get("rows").firstChild.children[3].firstChild, "Atualizando…");
   beforeEntry();
   // R6-M1: list arrives open, open_only returns empty -> atualizando…, stays after retry, detail closes to fechada.
   const r6m1 = { ...open, verdict_id: "ver_r6_m1" };
   verdictList = openList = [r6m1];
   await app.loadOpenVerdicts();
   await app.loadVerdicts();
-  assert.equal(get("rows").firstChild.children[3].firstChild, "enter · aberta");
+  assert.equal(get("rows").firstChild.children[3].firstChild, "Aberta");
   const retryRows = delayNext("verdicts?limit=20&order=desc");
   openList = [];
   await app.loadOpenVerdicts();
-  assert.equal(get("rows").firstChild.children[3].firstChild, "enter · atualizando…");
+  assert.equal(get("rows").firstChild.children[3].firstChild, "Atualizando…");
   assert.equal(deferred.has("/v1/verdicts?limit=20&order=desc"), false);
   retryRows(reply({ verdicts: [r6m1] }));
   await tick();
-  assert.equal(get("rows").firstChild.children[3].firstChild, "enter · atualizando…");
+  assert.equal(get("rows").firstChild.children[3].firstChild, "Atualizando…");
   detailResponse = { ...r6m1, manual_result_r: 0 };
   await app.openDetail(r6m1.verdict_id);
-  assert.equal(get("rows").firstChild.children[3].firstChild, "enter · fechada");
+  assert.equal(get("rows").firstChild.children[3].firstChild, "Fechada");
   assert.equal(get("rows").firstChild.children[6].firstChild, "0");
   detailResponse = undefined;
   const outdated = { ...open, verdict_id: "ver_delayed" };
@@ -1311,7 +1327,7 @@ assert.equal(get("filterSummary").children.length, 0);
   assert.match(get("resultStatus").textContent, /substituído por new/);
   app.showDetail(verdictList[0]);
   assert.ok(!get("result").inert && !get("result").querySelector("button").disabled);
-  assert.equal(get("rows").firstChild.children[3].firstChild, "enter · pendente");
+  assert.equal(get("rows").firstChild.children[3].firstChild, "Pendente");
   get("fill_price").value = "100";
   await get("result").onsubmit({ preventDefault() {} });
   assert.match(get("resultStatus").textContent, /Marque Executado/);
@@ -1322,7 +1338,7 @@ assert.equal(get("filterSummary").children.length, 0);
   await get("result").onsubmit({ preventDefault() {} });
   assert.equal(weeklyCalls, weeklyBefore + 1);
   get("weekly").open = false;
-  assert.equal(get("rows").firstChild.children[3].firstChild, "enter · aberta");
+  assert.equal(get("rows").firstChild.children[3].firstChild, "Aberta");
   assert.equal(get("signal").textContent, "Em operação · Venda");
   assert.equal(get("opJournalNote").textContent, "Em operação · ver_pending");
   verdictList = [open];
@@ -1578,7 +1594,7 @@ assert.equal(get("filterSummary").children.length, 0);
   verdictList = openList = [r7Ext];
   await app.loadOpenVerdicts();
   await app.loadVerdicts();
-  assert.equal(get("rows").firstChild.children[3].firstChild, "enter · aberta");
+  assert.equal(get("rows").firstChild.children[3].firstChild, "Aberta");
   openList = [];
   await app.loadOpenVerdicts();
   const r7OpenBefore = openCalls;
@@ -1587,7 +1603,7 @@ assert.equal(get("filterSummary").children.length, 0);
   await app.loadVerdicts();
   await app.openDetail(r7Ext.verdict_id);
   await tick();
-  assert.equal(get("rows").firstChild.children[3].firstChild, "enter · pendente");
+  assert.equal(get("rows").firstChild.children[3].firstChild, "Pendente");
   assert.equal(get("executed").value, "false");
   assert.equal(openCalls, r7OpenBefore);
   // R8-M1: outside 20 recent, detail executed=false arrives before empty open_only, plus reverse & per-ID retry.
@@ -1627,15 +1643,15 @@ assert.equal(get("filterSummary").children.length, 0);
   await app.loadVerdicts();
   openList = [r8RowB];
   await app.loadOpenVerdicts();
-  assert.equal(get("rows").children[0].children[3].firstChild, "enter · atualizando…");
-  assert.equal(get("rows").children[1].children[3].firstChild, "enter · aberta");
+  assert.equal(get("rows").children[0].children[3].firstChild, "Atualizando…");
+  assert.equal(get("rows").children[1].children[3].firstChild, "Aberta");
   const r8CallsAfterA = verdictCalls;
   openList = [];
   verdictList = [{ ...r8RowA, executed: true }, { ...r8RowB, executed: false }];
   await app.loadOpenVerdicts();
   await tick();
   assert.ok(verdictCalls > r8CallsAfterA);
-  assert.equal(get("rows").children[1].children[3].firstChild, "enter · pendente");
+  assert.equal(get("rows").children[1].children[3].firstChild, "Pendente");
   const r6Sub = { ...open, verdict_id: "ver_r6_sub" };
   detailResponse = r6Sub;
   openList = [r6Sub];
@@ -1779,7 +1795,7 @@ assert.equal(get("filterSummary").children.length, 0);
     assert.equal(drawnEntry, undefined);
     openList = undefined;
     await app.loadOpenVerdicts();
-    assert.equal(get("rows").firstChild.children[3].firstChild, "enter · fechada");
+    assert.equal(get("rows").firstChild.children[3].firstChild, "Fechada");
     assert.equal(get("opSummary").textContent, "2 de 4 critérios");
     checkStep("opTrigger", "! Atrasado (extremo)", "gold");
     assert.equal(get("delayHint").textContent, "Expansão 1 · limite ≤ 50%");
@@ -2443,7 +2459,10 @@ assert.deepEqual(points, indicators(list, { period: 14, method: "sma" }));
 assert.equal(points.findIndex(p => p.adx_14 !== undefined), 27);
 assert.equal(points.findIndex(p => p.atr_ratio_20 !== undefined), 32);
 assert.ok(indicators(list.map(() => ({ h: 1, l: 1, c: 1 }))).every(p => !p.adx_14 && !p.atr_ratio_20));
+app.sparkline(points, [{ rvol_20: 0.8 }, {}, { rvol_20: 1.2 }]);
+assert.equal(get("volumeSpark").children.length, 2);
 app.sparkline(points);
+assert.equal(get("volumeSpark").children.length, 0);
 assert.equal(get("spark").children[1].attrs.d.split("L").length, 18);
 charts.setBars({ source, tf: "M15", bars: list }, undefined, points);
 assert.deepEqual([range.from, range.to], [90, 185]);
@@ -2474,12 +2493,12 @@ charts.theme(false);
 charts.setLevels(levels, 100, 99);
 assert.equal(entryLines().length, 1);
 const firstEntry = entryLines()[0];
-assert.deepEqual({ ...firstEntry.line }, { price: 99, color: "#1662b5", lineWidth: 1,
+assert.deepEqual({ ...firstEntry.line }, { price: 99, color: "#255cb8", lineWidth: 1,
   lineStyle: 0, axisLabelVisible: true, title: "Entrada registrada" });
 charts.theme(true);
 assert.ok(!priceLines.has(firstEntry));
 assert.equal(entryLines().length, 1);
-assert.equal(entryLines()[0].line.color, "#73b6ff");
+assert.equal(entryLines()[0].line.color, "#86b8ff");
 assert.equal(get("levels").children.length, levelCount);
 charts.setLevels(levels, 100, undefined);
 assert.equal(entryLines().length, 0);
@@ -2493,7 +2512,7 @@ assert.deepEqual(recorded(), ["Stop registrado", "Alvo reg. T1"]);
 charts.setLevels(undefined);
 assert.deepEqual(recorded(), []);
 assert.equal(entryLines().length, 0);
-assert.equal(chartOptions.at(-1).layout.background.color, "#0e1420");
+assert.equal(chartOptions.at(-1).layout.background.color, "#171a1f");
 charts.theme(false);
 assert.equal(chartOptions.at(-1).layout.background.color, "#ffffff");
 charts.setBars({ source: "twelvedata", tf: "M15", bars: list }, undefined, points);

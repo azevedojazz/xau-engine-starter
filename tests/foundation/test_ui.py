@@ -38,9 +38,13 @@ def test_ui_public_and_isolated(client: TestClient) -> None:
     assert '<link rel="icon" type="image/svg+xml" href="/ui/assets/favicon.svg">' in head
     assert '<link rel="icon" href="/favicon.ico" sizes="any">' in head
     assert '<link rel="apple-touch-icon" href="/ui/assets/apple-touch-icon.png">' in head
-    assert '<script type="module" src="/ui/assets/gradient.js">' in response.text
+    assert "gradient.js" not in response.text
     assert '<script type="module" src="/ui/assets/app.js">' in response.text
-    assert 'id="bgCanvas"' in response.text
+    assert "bgCanvas" not in response.text
+    assert "reference-band" not in response.text
+    for anchor in ("operacao", "indicadores", "diario"):
+        assert f'href="#{anchor}"' in response.text
+        assert response.text.count(f'id="{anchor}"') == 1
     targets = response.text.split('id="targetLabel"', 1)[1].split("</select>", 1)[0]
     assert re.findall(r"<option>(.*?)</option>", targets) == ["missing", "T1", "T2"]
     warning = response.text.split('id="reviewWarning"', 1)[1].split("</label>", 1)[0]
@@ -92,10 +96,10 @@ def test_ui_public_and_isolated(client: TestClient) -> None:
     assert context.count("encerrar") == 1
     assert "Sem saída auto em clímax/ZN · encerrar &lt; 17h NY" in criteria[-1]
     assert "Alvo de referência: T2 (offset 0) · T1 mantido para comparação na calibração." in response.text
-    cards = response.text.split('<div class="cards">', 1)[1].split("<details", 1)[0]
+    cards = response.text.split('<div class="cards">', 1)[1].split('<details id="gate"', 1)[0]
     indicators = cards.split('<section class="panel">')[1:5]
     assert 'id="breakout"' not in response.text and 'id="doubleH1"' in criteria[0]
-    for panel, metric in zip(indicators, ("volume", "atr", "adx", "body"), strict=True):
+    for panel, metric in zip(indicators, ("atr", "volume", "adx", "body"), strict=True):
         assert "<small>M15</small>" in panel
         assert f'aria-controls="{metric}Help"' in panel
         assert f'id="{metric}Help" hidden' in panel
@@ -104,8 +108,8 @@ def test_ui_public_and_isolated(client: TestClient) -> None:
     assert 'id="strengthComparison"' not in response.text
     assert cards.count('<section class="panel">') == 6
     assert re.findall(r"<h2>(.*?)</h2>", cards) == [
-        "Volume · RVOL",
         "Volatilidade · ATR",
+        "Volume · RVOL",
         "Direção e força · ADX",
         "Impulso · Corpo/ATR",
         "Notícias e calendário",
@@ -140,10 +144,13 @@ def test_ui_public_and_isolated(client: TestClient) -> None:
         'id="expandChart" aria-pressed="false"',
         'id="adxLabel"',
         '<svg id="volumeMeter" viewBox="0 2 200 15"',
-        'class="reference-band minimum" aria-hidden="true"><span>≥ 0,80×</span>',
+        'Faixa do estudo · ≥ 0,80×</span><b id="volumeRef">',
+        'id="volumeSpark"',
         '<svg id="spark"',
         '<svg id="atrMeter" viewBox="0 2 200 15"',
-        'class="reference-band" aria-hidden="true"><span>0,80×</span><span>1,40×</span>',
+        'Faixa do estudo · 0,80× a 1,40×</span><b id="atrRef">',
+        'id="atrSlider"',
+        'id="atrExample"',
         "volatilidade normal de 0,80× a 1,25×",
         '<svg id="diMeter"',
         '<span class="badge" id="strength">',
@@ -221,7 +228,6 @@ def test_public_icons(client: TestClient, path: str, mime: str) -> None:
         ("app.css", "text/css"),
         ("app.js", "application/javascript"),
         ("chart.js", "application/javascript"),
-        ("gradient.js", "application/javascript"),
         ("lightweight-charts.standalone.production.js", "application/javascript"),
         ("lightweight-charts.LICENSE.txt", "text/plain"),
         ("lightweight-charts.NOTICE.txt", "text/plain"),
@@ -233,7 +239,7 @@ def test_ui_assets(client: TestClient, filename: str, mime: str) -> None:
     assert response.headers["content-type"] == f"{mime}; charset=utf-8"
     assert response.content
     assert response.headers["content-security-policy"] == CSP
-    if filename in {"app.js", "chart.js", "gradient.js"}:
+    if filename in {"app.js", "chart.js"}:
         assert not re.search(
             r"""innerHTML|outerHTML|insertAdjacentHTML|\.style\s*\.|setAttribute\s*\(\s*["']style["']""",
             response.text,

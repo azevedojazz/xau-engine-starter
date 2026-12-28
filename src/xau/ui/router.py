@@ -21,7 +21,6 @@ TYPES = {
     "app.css": "text/css",
     "app.js": "application/javascript",
     "chart.js": "application/javascript",
-    "gradient.js": "application/javascript",
     "lightweight-charts.standalone.production.js": "application/javascript",
     "lightweight-charts.LICENSE.txt": "text/plain",
     "lightweight-charts.NOTICE.txt": "text/plain",

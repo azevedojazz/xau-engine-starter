@@ -69,6 +69,34 @@ for (const id of ["volume", "atr", "adx", "body"]) {
   info.onclick = () => toggle(id + "Info", id + "Help", info.getAttribute("aria-expanded") !== "true");
 }
 
+// Mantém a navegação por âncoras, inclusive ao abrir o Diário por um link direto.
+const sections = ["operacao", "indicadores", "diario"];
+function openJournal() {
+  $("verdicts").open = true;
+}
+$("journalLink").onclick = openJournal;
+function followHash() {
+  if (location.hash === "#diario") openJournal();
+}
+followHash();
+window.addEventListener("hashchange", followHash);
+
+let currentSection = "operacao";
+function highlightSection() {
+  const edge = document.querySelector("header").getBoundingClientRect().bottom + 28;
+  const atEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
+  const active = atEnd && $("indicadores").getBoundingClientRect().top < edge - 40 ? "diario"
+    : sections.findLast(id => $(id).getBoundingClientRect().top <= edge) ?? "operacao";
+  if (active === currentSection) return;
+  document.querySelector(`nav a[href="#${currentSection}"]`).removeAttribute("aria-current");
+  document.querySelector(`nav a[href="#${active}"]`).setAttribute("aria-current", "location");
+  currentSection = active;
+}
+window.addEventListener("scroll", highlightSection, { passive: true });
+window.addEventListener("resize", highlightSection);
+window.addEventListener("pageshow", highlightSection);
+if ("ResizeObserver" in window) new ResizeObserver(highlightSection).observe(document.body);
+
 const storageKey = "xau.key";
 let key = sessionStorage.getItem(storageKey) || localStorage.getItem(storageKey);
 let tf = "M15";
@@ -1358,7 +1386,16 @@ function meters(rvol, ratio, adx, body) {
   tickMeter("bodyMeter", body, bodyTone, 120);
 }
 
-function sparkline(points) {
+function sparkline(points, bars = []) {
+  const history = bars.slice(-16);
+  const peak = Math.max(1, ...history.map(b => b.rvol_20).filter(Number.isFinite));
+  $("volumeSpark").replaceChildren();
+  history.forEach(({ rvol_20: value }, i) => {
+    if (!Number.isFinite(value)) return;
+    const height = 26 * value / peak;
+    $("volumeSpark").append(rect("blue", 6 * i + 1, 4, height, 27 - height));
+  });
+
   const values = points.slice(-18).map(p => p.atr_ratio_20).filter(Number.isFinite);
   $("spark").replaceChildren();
   if (values.length < 2) return;
@@ -1549,10 +1586,25 @@ function renderFrozenFacts(o) {
 
 function experimentalReference(id, flag) {
   const el = $(id);
-  el.textContent = flag === true ? "Dentro da referência" : flag === false ? "Fora da referência"
-    : flag == null ? "" : "Sem dados";
-  el.classList.toggle("outside", flag === false);
+  el.textContent = flag === true ? "Dentro" : flag === false ? "Fora" : flag == null ? "" : "Sem dados";
+  el.classList.toggle("gold", flag === false);
+  el.classList.toggle("positive", flag === true);
 }
+
+// A simulação escreve somente na saída local. Os cartões usam os campos do dossiê.
+function showAtrExample() {
+  const value = Number($("atrSlider").value);
+  const regime = value < 0.8 ? "compressed" : value > 1.25 ? "expanding" : "normal";
+  const status = value >= 0.8 && value <= 1.4 ? "Dentro" : "Fora";
+  $("atrExample").textContent = ratioText(value) + " · " + volatility[regime] + " · " + status + " da faixa do estudo";
+}
+$("atrSlider").oninput = showAtrExample;
+$("atrPresets").onclick = event => {
+  if (!event.target.dataset.ratio) return;
+  $("atrSlider").value = event.target.dataset.ratio;
+  showAtrExample();
+};
+showAtrExample();
 
 function cards(data) {
   const o = data?.observation;
@@ -1667,7 +1719,7 @@ function drawBars({ data, points }) {
   setBars(data, undefined, points);
   chartLoaded = true;
   setLevels(dossier.fimathe, dossier.flow.vwap.value, registeredLevels(dossier, findOpenVerdict()));
-  if (tf === "M15") sparkline(points);
+  if (tf === "M15") sparkline(points, data.bars);
 }
 
 function loadBars(source, to) {
@@ -2000,7 +2052,7 @@ function loadDossier() {
     renderDossier(result);
     if (!chart) return clearChart(barsError);
     drawBars(chart);
-    if (m15) sparkline(m15.points);
+    if (m15) sparkline(m15.points, m15.data.bars);
   }, error => {
     requests.delete("dossier");
     renderDossier();
@@ -2227,14 +2279,20 @@ function renderVerdictRows() {
   const staleIds = [];
   $("rows").replaceChildren(...rows.map(v => {
     const link = node("button", v.verdict_id, "link");
+    link.title = v.verdict_id;
     link.onclick = () => openDetail(v.verdict_id);
     const stale = isStaleOpenRow(v);
     if (stale) staleIds.push(v.verdict_id);
-    const action = v.action !== "enter" ? v.action : superseded(v) ? "enter · subst."
-      : !v.executed ? "enter · pendente" : known(v.closed_at) || known(v.close_price) || known(v.manual_result_r)
-        ? "enter · fechada" : stale ? "enter · atualizando…" : "enter · aberta";
-    return row(link, brt(v.created_at), v.side, action, rate(v.answers.action.p),
+    const action = v.action === "wait_retest" ? "Aguardar reteste" : v.action === "pass" ? "Passar"
+      : v.action !== "enter" ? v.action : superseded(v) ? "Substituída"
+      : !v.executed ? "Pendente" : known(v.closed_at) || known(v.close_price) || known(v.manual_result_r)
+        ? "Fechada" : stale ? "Atualizando…" : "Aberta";
+    const entry = row(link, brt(v.created_at), sideLabel(v.side), action, rate(v.answers.action.p),
       superseded(v) ? "Substituído" : v.gate.passed ? "Aprovado" : "Reprovado", price(v.manual_result_r));
+    if (Number.isFinite(v.manual_result_r)) {
+      entry.children[6].className = "has-result" + (v.manual_result_r === 0 ? "" : v.manual_result_r > 0 ? " positive" : " negative");
+    }
+    return entry;
   }));
   if (!rows.length) {
     const empty = row("Nenhum veredito nesta seleção.");
