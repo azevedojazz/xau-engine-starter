@@ -4,7 +4,7 @@
   --line: #dce1e7; --accent: #255cb8; --positive: #007557; --negative: #bf334c;
   --gold: #975909; --zone: #3771b3; --vwap: #8756ae;
   --up: #09826f; --down: #cd4751; --quiet: #d4dbe5; --normal: #8996a9;
-  --pad: 14px;
+  --pad: 12px;
   scroll-padding-top: 76px;
 }
 :root[data-theme="dark"] {
@@ -37,9 +37,13 @@ header :is(nav, .tools) svg {
   width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
 }
 :root[data-theme="dark"] #theme svg:last-child, :root:not([data-theme="dark"]) #theme svg:first-child { display: none }
-.section-title { margin: 20px 0 10px; font-size: 17px; letter-spacing: -.35px }
+.section-title { margin: 20px 0 12px; font-size: 17px; letter-spacing: -.35px }
 .section-title:focus { outline: none }
 .back-top { float: right; margin-inline-start: 12px }
+@media (min-width: 800px) {
+  header .wrap { display: grid; grid-template-columns: 1fr auto 1fr }
+  header nav { margin: 0 }
+}
 @media (max-width: 799px) {
   :root { scroll-padding-top: 112px }
   header .wrap { gap: 4px }
@@ -91,8 +95,9 @@ main > .panel, .cards, details { margin-bottom: 12px }
 .controls { display: grid; gap: 12px; align-items: end }
 .controls label { display: grid; gap: 4px; min-width: 0 }
 .controls input, .controls select { width: 100%; font-size: 16px }
+.controls :is(input:not([type="checkbox"]), select, button) { min-height: 44px }
 #manual, #result, #detail { margin-top: 16px }
-#decision { border-inline-start: 4px solid var(--tone); background: var(--panel) }
+#decision { border-inline-start: 4px solid var(--tone); padding-inline-start: calc(var(--pad) - 3px) }
 .badge { display: inline-block; padding: 4px 8px; font-size: 12px; font-weight: 500; border-radius: 6px; background: var(--bg) }
 .toolbar { color: var(--ink) }
 #statusBanner { color: var(--gold); font-weight: 600 }
@@ -201,10 +206,11 @@ body.chart-expanded { overflow: hidden }
 #plan { color: var(--muted); flex: 1 1 112px }
 .cards, .metrics, .facts, .flow { display: grid; gap: 12px }
 .cards { grid-template-columns: minmax(0, 1fr) }
-.cards .panel { display: flex; flex-direction: column; gap: 8px }
+.cards .panel { display: flex; flex-direction: column; gap: 8px; padding-top: 8px }
 .cards h2 { font-size: 14px; letter-spacing: -.15px }
-.cards h2 + :is(.line, strong) { min-height: 28px }
-.cards strong { display: block; font-size: 24px }
+.cards .panel > h2 { display: flex; align-items: center; min-height: 40px }
+.indicator-head + .line, .cards h2 + :is(.line, strong) { min-height: 36px }
+.cards strong { display: block; font-size: 28px; line-height: 1.2 }
 #management { display: flex; align-items: center; font-size: 20px; letter-spacing: 0 }
 #management[data-tone="neutral"] { font-size: 16px; font-weight: 500 }
 #event:empty, #reasons:empty { display: none }
@@ -216,13 +222,12 @@ body.chart-expanded { overflow: hidden }
 .cards .positive, .cards .negative, .cards .gold { fill: currentColor }
 .cards .tick { stroke: var(--ink); stroke-width: 1.5 }
 .cards .marker { fill: var(--ink); stroke: var(--panel); stroke-width: 1.5 }
-#diMeter { height: 10px; margin-top: 8px }
-#riskMeter { padding-block: 3% }
+/* Os viewBox mantêm o centro das barras a 7,5 / 200 da largura, inclusive na régua. */
+.cards .panel > svg { margin-top: 4px }
 #ruler text { font: 11px system-ui, sans-serif; fill: var(--muted); text-anchor: middle }
 #spark, #volumeSpark { flex: 1; min-width: 44px; max-width: 96px; margin: 0 0 0 auto }
 #spark line { stroke: var(--muted); stroke-dasharray: 4 3 }
 #spark path { fill: none; stroke: var(--accent); stroke-width: 2 }
-#volumeMeter, #atrMeter, #bodyMeter { margin-top: 4px }
 .direction { justify-content: space-between; gap: 4px; font-size: 12px }
 .scale { position: relative; display: flex; justify-content: space-between; font-size: 12px }
 .scale span:nth-child(2) { position: absolute; left: 50%; transform: translateX(-50%) }
@@ -251,6 +256,7 @@ ul li + li { border-top: 1px solid var(--line) }
 .scroll table { border-collapse: collapse; width: 100%; white-space: nowrap; font-size: 13px }
 .scroll :is(th, td) { padding: 12px; text-align: left; border-bottom: 1px solid var(--line) }
 .scroll th { background: var(--bg); color: var(--muted) }
+#weekly tr > :nth-child(n+2):nth-child(-n+5), #sources tr > :nth-child(2) { text-align: right }
 footer { padding: 20px 0 32px; line-height: 2 }
 @media (max-width: 639px) {
   .chart-actions { display: contents }
@@ -266,6 +272,7 @@ footer { padding: 20px 0 32px; line-height: 2 }
   .refresh { width: auto }
   .price { display: block; text-align: right }
   .cards, .controls { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  #credentials > div, #savePlan { grid-column: 1 / -1 }
   .facts { grid-template-columns: repeat(3, minmax(0, 1fr)) }
   .legend { gap: 16px }
   #ohlc { min-height: 20px }
@@ -274,14 +281,18 @@ footer { padding: 20px 0 32px; line-height: 2 }
   #chart { height: 520px }
   .plot.has-adx #chart { height: 600px }
   .cards { grid-template-columns: repeat(3, minmax(0, 1fr)) }
-  .controls { display: flex; flex-wrap: wrap }
-  .controls label { flex: 1 1 130px }
   .flow { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 24px }
   #checks { display: grid; grid-template-columns: 1fr 1fr; column-gap: 32px }
   #checks li { border-bottom: 1px solid var(--line); border-top: 0 }
 }
 
-#decisionContext { padding: 10px 12px }
+@media (min-width: 1200px) {
+  .controls { display: flex; flex-wrap: wrap }
+  .controls label { flex: 1 1 130px }
+  .controls label:has(input[type="datetime-local"]) { flex-basis: 264px }
+}
+
+#decisionContext { padding-block: 12px }
 .link-chip {
   min-height: 28px; padding: 3px 8px; font-size: 12px; color: var(--accent);
   background: transparent; border-radius: 6px; align-items: center;
@@ -296,7 +307,7 @@ footer { padding: 20px 0 32px; line-height: 2 }
 #opStages .muted { color: var(--quiet) }
 #contextGrid li {
   display: flex; flex-direction: column; align-items: flex-start; min-width: 0;
-  border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 9px 10px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 8px 12px;
 }
 #contextGrid h3 { font-size: 14px; line-height: 20px }
 #contextGrid strong, #contextGrid .badge {
@@ -306,11 +317,14 @@ footer { padding: 20px 0 32px; line-height: 2 }
 #contextGrid .muted { background: var(--panel) }
 #contextGrid strong { margin-top: 4px; font-size: 13px }
 .criterion-body {
-  display: flex; flex-direction: column; flex: 1; gap: 6px;
-  margin-top: 9px; width: 100%; font-size: 13px;
+  display: flex; flex-direction: column; flex: 1; gap: 8px;
+  margin-top: 8px; width: 100%; font-size: 13px;
 }
 #contextGrid small, #contextGrid dt { font-size: 12px }
-.criterion-foot { margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line) }
+.criterion-foot { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line) }
+@media (min-width: 720px) {
+  .criterion-foot { min-height: calc(2lh + 9px) }
+}
 #contextGrid dl { margin: 0 }
 #contextGrid dl > div {
   display: flex; justify-content: space-between; align-items: center; gap: 5px;
@@ -349,7 +363,7 @@ footer { padding: 20px 0 32px; line-height: 2 }
 }
 @media (max-width: 1179px) {
   #contextDetailsToggle { display: inline-flex }
-  #opStages, #contextGrid { grid-template-columns: .87fr 1.1fr 1.04fr .99fr 1fr; gap: 5px }
+  #opStages, #contextGrid { grid-template-columns: .87fr 1.1fr 1.04fr .99fr 1fr; gap: 4px }
   #decisionContext:not(.details-open) .criterion-body { display: none }
   #decisionContext:not(.details-open) li { justify-content: space-between; padding: 7px }
   #decisionContext:not(.details-open) h3 { font-size: 13px }
@@ -380,12 +394,17 @@ footer { padding: 20px 0 32px; line-height: 2 }
 @media (max-width: 480px) {
   #opSummary { order: 1; flex-basis: 100%; background: transparent; padding: 0 }
 }
-.answers { display: grid; font-size: 13px; gap: 14px; margin-top: 12px }
-.answers > div { align-items: center; gap: 6px; justify-content: space-between }
+.answers { display: grid; font-size: 13px; gap: 12px; margin-top: 12px }
+.answers > div { align-items: end; gap: 8px }
 .answers label, #record label { color: var(--muted) }
 #pairSummary small { display: block; margin: 3px 0; font-size: 12px }
 #journal, #record, #pairSummary { margin-block: 12px }
-#journal { border-bottom: 1px solid var(--line); padding-bottom: 14px }
+#journal { border-bottom: 1px solid var(--line); padding-bottom: 12px }
+#journal > .line { justify-content: space-between }
+@media (max-width: 359px) {
+  #verdicts label:has(> #filter) { display: flex; align-items: center; width: 100%; gap: 8px }
+  #filter { flex: 1 }
+}
 #record .line { margin: 12px 0 }
 #record #reviewWarning { color: var(--gold) }
 #record textarea { display: block; width: 100%; resize: vertical; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; font: inherit; padding: 8px }
@@ -410,8 +429,7 @@ footer { padding: 20px 0 32px; line-height: 2 }
 #filterSummary h3 { margin: 12px 0 4px }
 .filter-grid article { border-top: 1px solid var(--line); padding: 8px 0 }
 #frozenFacts .strength-panel { margin-top: 12px }
-.cards > .panel:has(.indicator-head) { gap: 6px; padding-top: 10px }
-.indicator-head { display: flex; align-items: center; gap: 8px; margin: -4px -8px 0 0 }
+.indicator-head { display: flex; align-items: center; gap: 8px; margin-right: -12px }
 .indicator-head h2 { color: var(--ink); font-weight: 600 }
 .indicator-head small { margin-left: auto; font-size: 12px }
 .indicator-head button {
@@ -420,14 +438,13 @@ footer { padding: 20px 0 32px; line-height: 2 }
 }
 .indicator-head button:is(:hover, [aria-expanded="true"]) { color: var(--accent) }
 .indicator-head .info-icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round }
-.indicator-head + .line strong { font-size: 28px; line-height: 1.2 }
 .indicator-head + .line .badge { background: none; padding: 0; color: var(--muted); font-size: 13px }
 .indicator-help { font-size: 13px; color: var(--muted); margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line) }
 .indicator-help b, #diReadings > div:nth-child(odd) { display: block; margin-top: 4px; font-weight: 500 }
 .indicator-help b:empty { display: none }
 .study {
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px;
-  color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); margin-top: 6px; padding-top: 10px;
+  color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px;
 }
 .study:has(b:empty) { display: none }
 #atrLab { margin: 0; padding: 0; border: 0; box-shadow: none; font-size: 12px; color: var(--muted) }

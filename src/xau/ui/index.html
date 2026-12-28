@@ -206,10 +206,10 @@
         <div class="line"><strong id="rvol">—</strong><span class="badge" id="volumeRegime"></span>
           <svg id="volumeSpark" viewBox="0 0 96 28" role="img" aria-label="Histórico de RVOL M15"></svg>
         </div>
-        <small class="gold" id="volumeAlert"></small>
         <svg id="volumeMeter" viewBox="0 2 200 15" aria-hidden="true"></svg>
         <small class="scale"><span>0</span><span>1× média</span><span>2×+</span></small>
         <div class="study"><span>Faixa do estudo · ≥ 0,80×</span><b id="volumeRef"></b></div>
+        <small class="gold" id="volumeAlert"></small>
         <div class="indicator-help" id="volumeHelp" hidden>
           Volume de ticks em relação à média de 20 velas. A referência experimental não altera a entrada.
         </div>
@@ -220,7 +220,7 @@
           <button id="adxInfo" aria-expanded="false" aria-controls="adxHelp" aria-label="Como ler a força e a direção"></button>
         </div>
         <div class="line"><strong id="adx">—</strong><span class="badge" id="strength"></span><small id="diBias"></small></div>
-        <svg id="diMeter" viewBox="0 0 200 6" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <svg id="diMeter" viewBox="0 -5 200 15" aria-hidden="true"></svg>
         <div class="line direction">
           <b class="positive" id="plusDi"></b>
           <b class="negative" id="minusDi"></b>
@@ -237,9 +237,9 @@
           <button id="bodyInfo" aria-expanded="false" aria-controls="bodyHelp" aria-label="Como ler o impulso"></button>
         </div>
         <div class="line"><strong id="bodyRatio">—</strong><span class="badge" id="bodyRegime"></span></div>
-        <small id="bodySource"></small>
         <svg id="bodyMeter" viewBox="0 2 200 15" aria-hidden="true"></svg>
         <small class="scale body-scale"><span>0%</span><span>60%</span><span>100%+</span></small>
+        <small id="bodySource"></small>
         <div class="indicator-help" id="bodyHelp" hidden>
           Corpo da última vela ou do gatilho indicado, dividido pelo ATR. Acima de 60%, o impulso é firme em qualquer direção.
         </div>
@@ -247,14 +247,14 @@
       <section class="panel">
         <h2>Notícias e calendário</h2>
         <div class="line" id="risk" data-tone="neutral"><strong id="score">—</strong><span class="badge" id="riskLabel"></span></div>
-        <svg id="riskMeter" viewBox="0 0 200 10" aria-hidden="true"></svg>
+        <svg id="riskMeter" viewBox="0 -2.5 200 15" aria-hidden="true"></svg>
         <small id="riskReason"></small>
         <div id="event"></div><b id="countdown"></b>
       </section>
       <section class="panel">
         <h2>Permanência</h2>
         <strong id="management"></strong>
-        <svg id="ruler" viewBox="0 0 220 42" role="img"></svg>
+        <svg id="ruler" viewBox="0 3.75 220 38.25" role="img"></svg>
         <div class="line" id="reasons"></div>
         <small id="distances"></small>
       </section>
