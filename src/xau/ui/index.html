@@ -52,39 +52,58 @@
       </div>
     </section>
     <section id="decisionContext" class="panel">
-      <div class="line"><h2>Contexto de decisão</h2><span id="opSummary" class="badge muted"></span><span id="frozen" class="badge gold" hidden>Dossiê congelado · atualização suspensa</span>
-        <button type="button" id="contextDetailsToggle" class="link-chip mobile-only end" aria-expanded="false" aria-controls="contextGrid">Detalhes ▾</button>
+      <div class="line">
+        <h2>Contexto de decisão</h2>
+        <span id="opSummary" class="badge muted"></span>
+        <span id="frozen" class="badge gold" hidden>Dossiê congelado · atualização suspensa</span>
+        <button type="button" id="contextDetailsToggle" class="link-chip end" aria-expanded="false" aria-controls="contextGrid">Detalhes ▾</button>
       </div>
-      <ol id="opPipeline" class="op-pipeline" aria-label="Pipeline operacional">
-        <li>1. Macro D1/H4<strong id="opMacro"></strong><small id="opMacroNote"></small></li>
-        <li>2. Sessão &amp; Pausa NY<strong id="opSession"></strong><small id="opSessionNote"></small></li>
-        <li>3. Gatilho &amp; Atraso<strong id="opTrigger"></strong><small id="opTriggerNote"></small></li>
-        <li>4. Alvo T2 &amp; Custo<strong id="opTarget"></strong><small id="opCost"></small></li>
-        <li>5. Gestão &amp; Diário<strong id="opJournal"></strong><small id="opJournalNote"></small></li>
+      <div id="opStages" aria-hidden="true"></div>
+      <ol id="contextGrid" aria-label="Critérios operacionais">
+        <li>
+          <h3>1. Macro D1/H4</h3><strong id="opMacro"></strong>
+          <div class="criterion-body">
+            <div id="macro"></div>
+            <small class="criterion-foot" id="macroHint" title="EMA50/200 · 300 barras por período">D1 a favor · H4 não contra</small>
+          </div>
+        </li>
+        <li>
+          <h3>2. Sessão &amp; Pausa NY</h3><strong id="opSession"></strong>
+          <div class="criterion-body">
+            <dl id="nySession"></dl>
+            <small id="pauseLine"><b id="pause"></b></small>
+            <small class="criterion-foot">Fora de NY Late · pausa &gt; 1h</small>
+          </div>
+        </li>
+        <li>
+          <h3>3. Gatilho &amp; Atraso</h3><strong id="opTrigger"></strong>
+          <div class="criterion-body">
+            <div class="delay-plot">
+              <svg id="delayMeter" viewBox="0 0 200 42" preserveAspectRatio="none" aria-hidden="true"></svg>
+              <div id="delay"></div>
+            </div>
+            <small class="criterion-foot" id="delayHint"></small>
+          </div>
+        </li>
+        <li>
+          <h3>4. Alvo T2 &amp; Custo</h3><strong id="opTarget"></strong>
+          <div class="criterion-body">
+            <div id="costHighlights" class="cost-highlights"></div>
+            <dl id="costSpread"></dl>
+            <button type="button" id="quoteToggle" class="link-chip" aria-expanded="false" aria-controls="costs">Detalhes da cotação ▾</button>
+            <dl id="costs" hidden></dl>
+            <small class="criterion-foot" title="XM GOLD · Sem comissão, slippage ou swap">Só spread · 0,01 lote = US$ 1/US$ 1</small>
+          </div>
+        </li>
+        <li>
+          <h3>5. Gestão &amp; Diário</h3><strong id="opJournal"></strong>
+          <div class="criterion-body">
+            <div id="opJournalNote"></div>
+            <small id="managementHint"></small>
+            <small class="criterion-foot">Sem saída auto em clímax/ZN · encerrar &lt; 17h NY</small>
+          </div>
+        </li>
       </ol>
-      <small>Sem saída automática em clímax/ZN · encerrar antes das 17:00 NY.</small>
-      <div class="context-grid" id="contextGrid">
-        <div><h3>Macro · EMA50/200</h3>
-          <small class="hint">D1 a favor · H4 não contra</small>
-          <div id="macro"></div></div>
-        <div><h3>Atraso · Expansão 1</h3>
-          <small class="hint" id="delayHint">Limite ≤ 50%</small>
-          <svg id="delayMeter" viewBox="0 0 200 42" aria-hidden="true"></svg>
-          <div id="delay"></div>
-        </div>
-        <div><h3>Sessão e pausa NY</h3>
-          <small class="hint">Fora de NY Late · pausa &gt; 1h</small>
-          <dl id="nySession"></dl>
-          <small id="pauseLine"><b id="pause"></b></small>
-        </div>
-        <div><h3>Execução e custos</h3>
-          <div id="costHighlights" class="cost-highlights"></div>
-          <dl id="costSpread"></dl>
-          <button type="button" id="quoteToggle" class="link-chip" aria-expanded="false" aria-controls="costs">Detalhes da cotação ▾</button>
-          <dl id="costs" hidden></dl>
-          <small title="Sem comissão, slippage ou swap">Só spread · 0,01 lote = US$ 1/US$ 1 (XM GOLD)</small>
-        </div>
-      </div>
     </section>
     <section class="panel chart-card" id="chartCard">
       <div class="line">

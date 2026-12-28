@@ -237,33 +237,58 @@ footer { padding: 20px 0 32px; line-height: 2 }
   background: transparent; border-radius: 6px; align-items: center;
 }
 .link-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.mobile-only { display: none }
-@media (max-width: 679px) {
-  .mobile-only { display: inline-flex }
-  #decisionContext > .line { gap: 4px }
-  #decisionContext h2 { font-size: 14px }
-  #opSummary, #contextDetailsToggle { padding-inline: 5px }
-  #decisionContext:not(.details-open) #contextGrid { display: none }
+#contextDetailsToggle { display: none }
+#opStages, #contextGrid {
+  display: grid; grid-template-columns: 1.04fr .96fr 1.08fr 1.36fr .96fr; gap: 8px;
+  list-style: none; margin: 8px 0 0; padding: 0;
 }
-.op-pipeline {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
-  list-style: none; padding: 0; margin: 7px 0 4px;
+#decisionContext #opStages span { height: 4px; border-radius: 4px; background: currentColor }
+#opStages .muted { color: var(--quiet) }
+#contextGrid li {
+  display: flex; flex-direction: column; align-items: flex-start; min-width: 0;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 9px 10px;
 }
-.op-pipeline li, .context-grid > div {
-  background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px;
+#contextGrid h3 { font-size: 14px; line-height: 20px }
+#contextGrid strong, #contextGrid .badge {
+  display: inline-block; font-size: 12px; line-height: 18px; font-weight: 600;
+  border-radius: 6px; padding: 2px 7px;
 }
-.op-pipeline li { padding: 5px 9px; font-size: 12px; color: var(--muted); border-top: 3px solid var(--line) }
-.op-pipeline li[data-tone="muted"] { border-top-color: var(--quiet) }
-.op-pipeline li[data-tone="positive"] { border-top-color: var(--positive) }
-.op-pipeline li[data-tone="gold"] { border-top-color: var(--gold) }
-.op-pipeline li[data-tone="negative"] { border-top-color: var(--negative) }
-.op-pipeline li:last-child { grid-column: 1 / -1 }
-.op-pipeline strong {
-  display: block; font-size: 14px; font-weight: 600; margin: 3px 0;
-  width: fit-content; border-radius: 4px; padding-inline: 4px;
+#contextGrid .muted { background: var(--panel) }
+#contextGrid strong { margin-top: 4px; font-size: 13px }
+.criterion-body {
+  display: flex; flex-direction: column; flex: 1; gap: 6px;
+  margin-top: 9px; width: 100%; font-size: 13px;
 }
-.op-pipeline small, .op-pipeline + small { font-size: 12px }
-#decisionContext small { text-wrap: balance }
+#contextGrid small, #contextGrid dt { font-size: 12px }
+.criterion-foot { margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line) }
+#contextGrid dl { margin: 0 }
+#contextGrid dl > div {
+  display: flex; justify-content: space-between; align-items: center; gap: 5px;
+}
+#contextGrid dd { text-align: right }
+#macro small { margin-top: 2px }
+#macro small + dl { margin-top: 7px }
+#nySession > div + div, #costs > div + div { margin-top: 6px }
+#pauseLine { margin-top: 5px; color: var(--ink); text-wrap: balance }
+.delay-plot { display: grid; grid-template-columns: 81px 1fr 70px }
+#delay { grid-area: 1 / 1 / 2 / -1; color: var(--muted) }
+#delay dl > div { min-height: 24px }
+#delay dd { padding-inline: 3px; border-radius: 4px }
+#delayMeter {
+  grid-area: 1 / 2; width: 100%; height: 72px; fill: currentColor;
+}
+#delayMeter:empty { display: none }
+#delayMeter .track { fill: var(--quiet) }
+#delayMeter .threshold { stroke: var(--ink); vector-effect: non-scaling-stroke; stroke-dasharray: 3 2 }
+.cost-highlights dl { display: grid; grid-template-columns: 1.15fr 1fr; gap: 6px }
+#contextGrid .cost-highlights dl > div {
+  display: block; padding: 4px 6px; background: var(--panel); border-radius: 6px;
+}
+#contextGrid .cost-highlights dd { text-align: left; font-size: 14px }
+#costSpread dd { font-size: 12px }
+#quoteToggle { align-self: flex-start }
+#opJournalNote { font-weight: 600 }
+#contextGrid li:last-child .criterion-foot { text-wrap: balance }
 :is(#decisionContext, #channelTips, #manualPreview) .positive {
   background: color-mix(in srgb, currentColor 7%, var(--panel));
   border-color: color-mix(in srgb, currentColor 18%, transparent);
@@ -272,33 +297,35 @@ footer { padding: 20px 0 32px; line-height: 2 }
   background: color-mix(in srgb, currentColor 13%, var(--panel));
   border-color: color-mix(in srgb, currentColor 32%, transparent);
 }
-.context-grid { gap: 8px; margin-top: 6px }
-@media (min-width: 960px) {
-  .op-pipeline { grid-template-columns: 1fr 1fr 1.12fr 1.12fr 1.4fr }
-  .op-pipeline li:last-child { grid-column: auto }
+@media (max-width: 1179px) {
+  #contextDetailsToggle { display: inline-flex }
+  #opStages, #contextGrid { grid-template-columns: .87fr 1.1fr 1.04fr .99fr 1fr; gap: 5px }
+  #decisionContext:not(.details-open) .criterion-body { display: none }
+  #decisionContext:not(.details-open) li { justify-content: space-between; padding: 7px }
+  #decisionContext:not(.details-open) h3 { font-size: 13px }
+  #decisionContext:not(.details-open) strong { font-size: 12px; padding-inline: 5px }
+  .details-open #contextGrid { grid-template-columns: repeat(6, minmax(0, 1fr)) }
+  .details-open li { grid-column: span 2 }
+  .details-open li:nth-child(n+4) { grid-column: span 3 }
 }
-.context-grid, .answers { display: grid; font-size: 13px }
-.answers { gap: 14px; margin-top: 12px }
-.context-grid h3 { font-size: 14px }
-.context-grid dl, #macro dl { margin: 0 }
-.context-grid dl > div, .answers > div { display: flex; align-items: center; gap: 6px; justify-content: space-between }
-.context-grid dt, .answers label, #record label { color: var(--muted) }
-.context-grid dd { text-align: right; font-weight: 600; font-size: 13px }
-.context-grid small, #pairSummary small { display: block; margin: 3px 0; font-size: 12px }
-.context-grid .hint { margin: 1px 0 6px }
-.context-grid dl > div + div { margin-top: 6px }
-#macro small + dl, #pauseLine { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line) }
-#delayMeter { display: block; width: 100%; height: 42px; margin-bottom: 5px; fill: currentColor }
-#delayMeter:empty { display: none }
-#delayMeter .track { fill: var(--quiet) }
-#delayMeter .threshold { stroke: var(--ink); stroke-dasharray: 3 2 }
-.cost-highlights dl { display: grid; grid-template-columns: 1.1fr 1fr; gap: 6px; margin-block: 4px }
-.cost-highlights dl > div { display: block; border-radius: 6px; padding: 5px 7px; background: var(--panel) }
-.cost-highlights dl > div + div { margin-top: 0 }
-.cost-highlights dt { font-size: 12px }
-.cost-highlights dd { text-align: left; margin-top: 3px; font-size: 14px }
-#quoteToggle { margin-top: 4px }
-#costs { margin-block: 6px }
+@media (max-width: 719px) {
+  #opStages { grid-template-columns: repeat(5, 1fr) }
+  #decisionContext > .line { gap: 4px }
+  #decisionContext h2 { font-size: 14px }
+  #opSummary, #contextDetailsToggle { padding-inline: 5px }
+  #decisionContext #contextGrid { grid-template-columns: 1fr }
+  #contextGrid li {
+    grid-column: auto; display: grid; grid-template-columns: auto auto;
+    align-items: center; justify-content: space-between; column-gap: 4px;
+  }
+  #contextGrid strong { margin-top: 0; font-size: 12px; justify-self: end }
+  #contextGrid h3 { font-size: 13px }
+  .criterion-body { grid-column: 1 / -1 }
+}
+.answers { display: grid; font-size: 13px; gap: 14px; margin-top: 12px }
+.answers > div { align-items: center; gap: 6px; justify-content: space-between }
+.answers label, #record label { color: var(--muted) }
+#pairSummary small { display: block; margin: 3px 0; font-size: 12px }
 #journal, #record, #pairSummary { margin-block: 12px }
 #journal { border-bottom: 1px solid var(--line); padding-bottom: 14px }
 #record .line { margin: 12px 0 }
@@ -309,9 +336,8 @@ footer { padding: 20px 0 32px; line-height: 2 }
 .answers :is(input, select) { width: 100%; min-width: 0 }
 #record input[type="checkbox"] { min-height: 0; accent-color: var(--accent) }
 @media (min-width: 680px) {
-  .context-grid, .answers { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .answers { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 @media (min-width: 1120px) {
-  .context-grid { grid-template-columns: 1.1fr .96fr .94fr 1.48fr }
   .answers { grid-template-columns: repeat(3, minmax(0, 1fr)) }
 }

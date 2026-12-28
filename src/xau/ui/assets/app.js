@@ -50,13 +50,13 @@ function disclosure(button, collapsed, expanded, showContent) {
     showContent(open);
   }
   update(false);
-  button.onclick = () => update(button.getAttribute("aria-expanded") !== "true");
+  button.addEventListener("click", () => update(button.getAttribute("aria-expanded") !== "true"));
 }
 
 disclosure($("quoteToggle"), "Detalhes da cotação ▾", "Ocultar cotação ▴", open => {
   $("costs").hidden = !open;
 });
-disclosure($("contextDetailsToggle"), "Detalhes ▾", "Ocultar detalhes ▴", open => {
+disclosure($("contextDetailsToggle"), "Detalhes ▾", "Ocultar ▴", open => {
   $("decisionContext").classList.toggle("details-open", open);
 });
 
@@ -151,6 +151,7 @@ function clearSession() {
   requests.clear();
   verdicts = [];
   recent = [];
+  activePlan = undefined;
   connected = false;
   pendingPlan = manual = undefined;
   if (recording) finishRecord();
@@ -187,6 +188,8 @@ async function load(name, fetchData, render, fail) {
 }
 
 let healthData;
+let activePlan;
+let chartLoaded = false;
 let fallback = false;
 let recent = [];
 let verdictAccessDenied = false;
@@ -291,84 +294,121 @@ const nyClock = new Intl.DateTimeFormat("pt-BR", {
   timeZone: "America/New_York", hour: "2-digit", minute: "2-digit",
 });
 
+const criteria = ["opMacro", "opSession", "opTrigger", "opTarget", "opJournal"];
+
+function step(id, text, tone = "muted") {
+  const status = $(id);
+  if (status.textContent !== text) status.textContent = text;
+  status.className = tone;
+}
+
+function renderProgress(data) {
+  const tones = criteria.map(id => $(id).className);
+  const met = tones.filter(tone => tone === "positive").length;
+  $("opStages").replaceChildren(...tones.map(tone => node("span", "", tone)));
+  $("opSummary").textContent = !data ? "Sem dossiê"
+    : data.session?.liquidity_session === "market_closed" ? "Mercado fechado" : met + " de 5 critérios";
+}
+
+function sessionStep(session, pause) {
+  if (session === "market_closed" || session === "ny_late" || (Number.isFinite(pause) && pause <= 60)) {
+    step("opSession", "! Atenção", "gold");
+  } else if (!Number.isFinite(pause) || !sessions[session]) step("opSession", "—");
+  else step("opSession", "✓ OK", "positive");
+}
+
 function operationalPipeline(data, [daily, h4], lateLimit, hasQuote) {
   const f = data?.fimathe, s = data?.session, e = data?.execution;
-  let met = 0;
-  function step(id, text, note, tone = "muted", satisfied = false) {
-    const status = $(id);
-    status.textContent = text;
-    status.className = tone;
-    status.parentElement.dataset.tone = tone;
-    status.dataset.met = String(satisfied);
-    $(id === "opTarget" ? "opCost" : id + "Note").textContent = note;
-    if (satisfied) met++;
-  }
-  if (!known(f?.side_resolved)) step("opMacro", "Sem histórico", "Sem lado resolvido");
-  else if ([daily, h4].includes("Sem histórico")) step("opMacro", "Sem histórico", "Faltam 200 barras");
-  else if (daily === "Alinhado" && h4 !== "Contra") {
-    if (data.trend.d1.bars_available < 300 || data.trend.h4.bars_available < 300) {
-      step("opMacro", "Alinhado (aquec.)", "EMA200 < 300 barras");
-    } else step("opMacro", "✓ OK", h4 === "Neutro" ? "D1 a favor · H4 neutro" : "D1 e H4 a favor", "positive", true);
-  } else step("opMacro", "! Atenção", daily === "Neutro" ? "D1 neutro" : "D1 ou H4 contra", "gold");
+  const warming = data?.trend?.d1?.bars_available < 300 || data?.trend?.h4?.bars_available < 300;
+  if (!known(f?.side_resolved)) step("opMacro", "Sem lado resolvido");
+  else if ([daily, h4].includes("Sem histórico")) step("opMacro", "Sem histórico");
+  else if (daily !== "Alinhado" || h4 === "Contra") step("opMacro", "! Atenção", "gold");
+  else if (warming) step("opMacro", "Alinhado (aquec.)");
+  else step("opMacro", "✓ OK", "positive");
+  $("macroHint").textContent = warming ? "EMA200 · requer 300 barras" : "D1 a favor · H4 não contra";
 
-  const session = s?.liquidity_session, pause = s?.ny_daily_pause_in_minutes;
-  if (session === "market_closed") step("opSession", "! Atenção", "Mercado fechado", "gold");
-  else if (Number.isFinite(pause) && pause <= 0) step("opSession", "! Atenção", "Em pausa (17h–18h NY)", "gold");
-  else if (session === "ny_late") step("opSession", "! Atenção", "Sessão NY Late", "gold");
-  else if (!Number.isFinite(pause) || !sessions[session]) step("opSession", "—", "—");
-  else if (pause <= 60) step("opSession", "! Atenção", `Pausa em ${pause} min`, "gold");
-  else step("opSession", "✓ OK", sessions[session] + " · pausa > 1h", "positive", true);
+  sessionStep(s?.liquidity_session, s?.ny_daily_pause_in_minutes);
 
   const invalid = f?.state === "invalidated" || f?.state_detail?.invalidated === true;
   const active = !invalid && f?.trigger?.occurred === true;
   const consumed = f?.consumed?.trigger_close_consumed_pct;
-  const closeNote = `Fech. ${pct(consumed)} · limite ≤ ${pct(lateLimit)}`;
-  if (invalid) step("opTrigger", "✕ Invalidado", "Gatilho invalidado", "negative");
-  else if (!active) step("opTrigger", "Aguardando", "Sem fechamento além da ZN");
-  else if (!Number.isFinite(consumed)) step("opTrigger", "—", closeNote);
-  else if (consumed > lateLimit) step("opTrigger", "! Atrasado", closeNote, "gold");
-  else if (f.consumed.late_flag === true) step("opTrigger", "! Atrasado (extremo)", "Extremo passou do limite", "gold");
-  else step("opTrigger", "✓ OK", closeNote, "positive", true);
+  if (invalid) step("opTrigger", "✕ Invalidado", "negative");
+  else if (!active) step("opTrigger", "Aguardando");
+  else if (!Number.isFinite(consumed)) step("opTrigger", "—");
+  else if (consumed > lateLimit) step("opTrigger", "! Atrasado", "gold");
+  else if (f.consumed.late_flag === true) step("opTrigger", "! Atrasado (extremo)", "gold");
+  else step("opTrigger", "✓ OK", "positive");
 
-  const spread = Number.isFinite(e?.spread_to_risk_pct) ? " · spread " + pct(e.spread_to_risk_pct) + " 1R" : "";
-  if (!hasQuote) step("opTarget", "Sem cotação", "Aguarda XM Live");
-  else if (!Number.isFinite(e?.estimated_r_t2)) step("opTarget", "T2 indisponível", "offset 0" + spread);
-  else {
-    const enough = e.estimated_r_t2 >= 1;
-    step("opTarget", (enough ? "✓ " : "! ") + "T2 · R " + price(e.estimated_r_t2),
-      (enough ? "offset 0" : "T2 < 1R") + spread, enough ? "positive" : "gold", enough);
-  }
+  if (!hasQuote) step("opTarget", "Sem cotação");
+  else if (!Number.isFinite(e?.estimated_r_t2)) step("opTarget", "T2 indisponível");
+  else if (e.estimated_r_t2 < 1) step("opTarget", "! T2 < 1R", "gold");
+  else step("opTarget", "✓ T2 ≥ 1R", "positive");
 
   const mv = managementView(data?.management);
-  if (!data) step("opJournal", "—", "Registrar no Diário");
-  else if (invalid) step("opJournal", "✕ Invalidado", "Registrar pass no Diário", "negative");
-  else if (mv.tone === "red") step("opJournal", "! Alerta alto", "Revisar posição", "negative");
-  else if (mv.tone === "amber") step("opJournal", "! Atenção", "Não sai automático · registrar no Diário", "gold");
-  else if (active) step("opJournal", "✓ Gestão limpa", journalNote(false), "positive", true);
-  else step("opJournal", "Aguardando", "Sem gatilho · aguardar ou pass");
-  $("opSummary").textContent = !data ? "Sem dossiê" : session === "market_closed" ? "Mercado fechado" : met + " de 5 critérios";
+  if (!data) step("opJournal", "—");
+  else if (invalid) step("opJournal", "✕ Invalidado", "negative");
+  else if (mv.tone === "red") step("opJournal", "! Alerta alto", "negative");
+  else if (mv.tone === "amber") step("opJournal", "! Atenção", "gold");
+  else if (active) step("opJournal", "✓ Gestão limpa", "positive");
+  else step("opJournal", "Aguardando");
+  $("managementHint").textContent = invalid ? "Registrar pass no Diário"
+    : mv.tone === "red" ? "Revisar posição" : mv.tone === "amber" ? mv.reason ?? ""
+    : data && !active ? "Sem gatilho · aguardar ou pass" : "";
+  renderProgress(data);
 }
 
-function journalNote(linked) {
-  return (linked ? "Veredito registrado" : "Sem registro no Diário") + " · encerrar < 17h NY";
+function registeredEntry(v) {
+  if (!v) return undefined;
+  if (Number.isFinite(v.fill_price)) return v.fill_price;
+  return Number.isFinite(v.entry) ? v.entry : undefined;
+}
+
+function findOpenVerdict() {
+  if (verdictAccessDenied || manual || !dossier || !activePlan) return undefined;
+  if (known(activePlan.status) && activePlan.status !== "active") return undefined;
+  if (dossier.management?.reasons?.includes("plan_not_active")) return undefined;
+  const planId = dossier.fimathe?.marking?.plan_id;
+  if (!known(planId) || planId !== activePlan.plan_id) return undefined;
+  const start = Date.parse(activePlan.created_at);
+  if (!Number.isFinite(start)) return undefined;
+  return recent.find(v => {
+    const created = Date.parse(v.created_at);
+    return v.action === "enter" && v.executed === true && !v.superseded_by?.length &&
+      !verdicts.some(row => row.verdict_id === v.verdict_id && row.superseded_by?.length) &&
+      !known(v.closed_at) && !known(v.close_price) && !known(v.manual_result_r) &&
+      v.side === activePlan.side && Number.isFinite(created) && created >= start;
+  });
+}
+
+function journalNote(linked, openVerdict) {
+  if (!dossier) return "";
+  if (verdictAccessDenied) return "Diário · acesso restrito";
+  if (verdictLookupFailed) return "Diário indisponível";
+  if (openVerdict) return "Em operação · " + openVerdict.verdict_id;
+  return linked ? "Veredito registrado" : "Sem registro no Diário";
 }
 
 function renderDelay(c, limit) {
   const values = [c?.trigger_close_consumed_pct, c?.expansion1_consumed_pct, c?.current_expansion1_consumed_pct];
   const meter = $("delayMeter");
   meter.replaceChildren();
-  $("delayHint").textContent = "Limite ≤ " + pct(limit);
+  $("delayHint").textContent = "Expansão 1 · limite ≤ " + pct(limit);
   if (!values.some(Number.isFinite)) {
-    $("delay").textContent = `Aparece quando uma vela M15 fechar além da ZN (limite ≤ ${pct(limit)}).`;
+    $("delay").textContent = "Aparece quando uma vela M15 fechar além da ZN.";
     return;
   }
   const list = node("dl", "");
-  const labels = ["Fechamento do gatilho", "Máximo desde o gatilho", "Último fechamento M15"];
+  const labels = [
+    ["Fechamento", "Fechamento do gatilho"],
+    ["Máximo", "Inclui a vela do gatilho"],
+    ["Último M15", "Último fechamento M15"],
+  ];
   const scale = Math.max(100, limit, ...values.filter(Number.isFinite));
   values.forEach((value, i) => {
     const tone = !Number.isFinite(value) ? "muted" : value <= limit ? "positive" : "gold";
-    const reading = fact(labels[i], (tone === "gold" ? "! " : "") + pct(value), tone);
-    if (i === 1) reading.title = "Inclui a vela do gatilho";
+    const [label, title] = labels[i];
+    const reading = fact(label, (tone === "gold" ? "! " : "") + pct(value), tone);
+    reading.title = title;
     list.append(reading);
     const y = 4 + i * 14;
     meter.append(rect("track", 0, 200, 6, y));
@@ -431,15 +471,16 @@ function decisionContext(data) {
   const lotRiskRow = fact(hasLiveEntry ? "Risco agora · 0,01" : "Risco ref. · 0,01", lotRiskText);
   lotRiskRow.title = hasLiveEntry
     ? "Ask/Bid atual até o stop sugerido pelo motor (0,01 lote = US$ 1 por US$ 1 na XM GOLD)"
-    : "Entrada de referência até o stop sugerido pelo motor (sem cotação ao vivo)";
+    : "Entrada de referência até o stop sugerido pelo motor (sem cotação ao vivo · XM GOLD)";
   const highlights = node("dl", "");
-  highlights.append(fact("R estimado", "T1 " + price(e?.estimated_r_t1) + " · T2 " + price(e?.estimated_r_t2)),
-    lotRiskRow);
+  const estimated = fact("R estimado", "T1 " + price(e?.estimated_r_t1) + " · T2 " + price(e?.estimated_r_t2));
+  estimated.title = "Alvo de referência T2 · offset 0";
+  highlights.append(estimated, lotRiskRow);
   $("costHighlights").replaceChildren(highlights);
   const ratios = [];
   if (Number.isFinite(p?.spread_vs_cr_size_pct)) ratios.push(pct(p.spread_vs_cr_size_pct) + " CR");
   if (Number.isFinite(e?.spread_to_risk_pct)) ratios.push(pct(e.spread_to_risk_pct) + " 1R");
-  const spread = Number.isFinite(p?.spread) ? price(p.spread) + (ratios.length ? " (" + ratios.join(" · ") + ")" : "") : "—";
+  const spread = price(p?.spread) + (ratios.length ? " (" + ratios.join(" · ") + ")" : "");
   const minimum = fact("Mín. vela gatilho", price(p?.trigger_bar_min_spread));
   minimum.title = "Menor spread registrado na vela M15 do gatilho";
   $("costSpread").replaceChildren(fact("Spread atual", spread));
@@ -449,7 +490,7 @@ function decisionContext(data) {
     minimum);
 }
 
-function decision(linked) {
+function decision(linked, openVerdict) {
   const display = (tone, title, reason = "") => {
     $("decision").dataset.tone = tone;
     $("signal").textContent = title;
@@ -459,24 +500,45 @@ function decision(linked) {
   const { fimathe: f, management: m, calendar, volume } = dossier;
   const risk = calendar.news_risk.score_1_5;
   const minutes = calendar.next_high_impact?.minutes_until;
-  if (f.state === "invalidated" || f.state_detail.invalidated === true) return display("red", "Gatilho invalidado");
-  if (linked?.gate.passed === false) return display("red", "Gate reprovado", "Confira as condições do veredito");
-  if (risk >= 4) return display("red", "Alto risco de notícia", risk + " de 5");
+  const invalidated = f.state === "invalidated" || f.state_detail.invalidated === true;
   const view = managementView(m);
-  if (view.tone === "red") return display("red", view.title, view.reason);
+  if (!openVerdict) {
+    if (invalidated) return display("red", "Gatilho invalidado");
+    if (linked?.gate.passed === false) return display("red", "Gate reprovado", "Confira as condições do veredito");
+    if (risk >= 4) return display("red", "Alto risco de notícia", risk + " de 5");
+    if (view.tone === "red") return display("red", view.title, view.reason);
+  }
   const triggered = ["buy_triggered", "sell_triggered"].includes(f.state);
   const side = f.state.startsWith("buy_") ? "Compra" : f.state.startsWith("sell_") ? "Venda" : "";
   const { stale_sources, warnings } = dossier.data_quality;
   const caution = [
-    f.consumed.late_flag === true && "Entrada atrasada",
+    !openVerdict && f.consumed.late_flag === true && "Entrada atrasada",
     (calendar.source?.stale === true || stale_sources.some(s => s.startsWith("calendar."))) && "Calendário desatualizado",
     (healthData.status === "degraded" || stale_sources.some(s => s.startsWith("price."))) && "Preço desatualizado",
     warnings.includes("m15_bars_missing") && "Sem velas M15",
     dossier.price_source !== healthData.price_source && "Fonte em transição",
-    volume.volume_regime === "low" && "Volume fraco",
+    !openVerdict && volume.volume_regime === "low" && "Volume fraco",
     (risk === 3 || (minutes >= 0 && minutes <= 60)) && "Notícia próxima",
     view.tone === "amber" && (view.reason || view.title),
+    openVerdict && fallback && "Nuvem Fallback",
   ].filter(Boolean);
+  if (openVerdict) {
+    const critical = [
+      invalidated && "Gatilho invalidado",
+      risk >= 4 && "Alto risco de notícia (" + risk + " de 5)",
+      view.tone === "red" && (view.reason || view.title),
+    ].filter(Boolean);
+    const { verdict_id, side, target, target_label, stop } = openVerdict;
+    const entry = registeredEntry(openVerdict);
+    const facts = [
+      known(verdict_id) && verdict_id,
+      Number.isFinite(entry) && "Entrada " + price(entry),
+      Number.isFinite(target) && (known(target_label) ? target_label : "Alvo") + " " + price(target),
+      Number.isFinite(stop) && "Stop " + price(stop),
+    ].filter(Boolean);
+    const tone = critical.length ? "red" : caution.length ? "amber" : "green";
+    return display(tone, "Em operação · " + sideLabel(side), [...critical, ...caution, ...facts].join(" · "));
+  }
   const blocked = fallback || healthData.market_open === false || caution.length > 0;
   if (triggered && blocked) return display("amber", side + " · Atenção", caution.join(" · "));
   if (triggered && m.active && view.tone === "green" && Number.isFinite(risk)
@@ -520,7 +582,11 @@ function countdown() {
   const elapsed = Math.floor((Date.now() - eventStart) / 60000);
   const pause = dossier?.session.ny_daily_pause_in_minutes;
   const remaining = Number.isFinite(pause) ? pause - elapsed : NaN;
-  const closed = dossier?.session.liquidity_session === "market_closed";
+  const session = dossier?.session.liquidity_session;
+  const closed = session === "market_closed";
+  const previousTone = $("opSession").className;
+  sessionStep(session, remaining);
+  if ($("opSession").className !== previousTone) renderProgress(dossier);
   $("pause").textContent = closed ? closedMessage(dossier?.asof_utc)
     : !Number.isFinite(remaining) ? "—" : remaining <= 0 ? "Em pausa diária · reabre às 18h NY"
     : "Pausa às 17:00 NY · " + duration(remaining);
@@ -668,13 +734,15 @@ async function queryBars(source, to, period, options = atrOptions(dossier?.volat
 }
 
 function clearChart(error) {
+  chartLoaded = false;
   setBars({ bars: [], tf }, error);
-  setLevels(undefined, undefined);
+  setLevels(undefined, undefined, undefined);
 }
 
 function drawBars({ data, points }) {
   setBars(data, undefined, points);
-  setLevels(dossier.fimathe, dossier.flow.vwap.value);
+  chartLoaded = true;
+  setLevels(dossier.fimathe, dossier.flow.vwap.value, registeredEntry(findOpenVerdict()));
   if (tf === "M15") sparkline(points);
 }
 
@@ -692,17 +760,18 @@ function loadBars(source, to) {
 async function queryDossier() {
   const params = new URLSearchParams({ persist: "false" });
   let label = "Sem plano ativo";
+  let plan;
   if (manual) {
     for (const [name, value] of Object.entries(manual)) params.set(name, value);
     label = "Manual";
   } else {
-    const { plan } = await api("fimathe/plans/active");
+    ({ plan } = await api("fimathe/plans/active"));
     if (known(plan)) {
       params.set("plan_id", plan.plan_id);
       label = "Plano ativo";
     }
   }
-  return { data: await api("dossier/xauusd?" + params), label, params };
+  return { data: await api("dossier/xauusd?" + params), label, params, plan: !manual && known(plan) ? plan : undefined };
 }
 
 const warningLabels = {
@@ -897,8 +966,9 @@ function renderManualPreview() {
   }
 }
 
-function renderDossier({ data, label, params, emptyMessage } = {}) {
-  displayedQuery = { label, params };
+function renderDossier({ data, label, params, plan, emptyMessage } = {}) {
+  displayedQuery = { label, params, plan };
+  activePlan = data && !manual && known(plan) ? plan : undefined;
   requests.delete("bars");
   if (!data) clearChart(emptyMessage ?? "Sem dossiê para exibir as velas.");
   dossier = data;
@@ -989,10 +1059,10 @@ function checks() {
   const linked = verdictAccessDenied ? undefined : recent.find(v => v.dossier_id === dossier?.dossier_id &&
     v.gate.version === "gate.fimathe.v2" && !v.superseded_by.length &&
     !verdicts.some(row => row.verdict_id === v.verdict_id && row.superseded_by.length));
-  if ($("opJournal").dataset.met === "true") {
-    $("opJournalNote").textContent = journalNote(linked);
-  }
-  decision(linked);
+  const openVerdict = findOpenVerdict();
+  $("opJournalNote").textContent = journalNote(linked, openVerdict);
+  if (chartLoaded && dossier) setLevels(dossier.fimathe, dossier.flow.vwap.value, registeredEntry(openVerdict));
+  decision(linked, openVerdict);
   const conditions = gateConditions(f, linked?.answers, linked?.side ?? f?.side_resolved);
   renderConditions(conditions, linked);
 }

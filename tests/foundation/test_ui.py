@@ -56,16 +56,12 @@ def test_ui_public_and_isolated(client: TestClient) -> None:
     context = response.text.split('id="decisionContext"', 1)[1].split("</section>", 1)[0]
     for block in (
         '<span id="opSummary" class="badge muted"></span>',
-        '<small id="opMacroNote">',
-        '<small id="opSessionNote">',
-        '<small id="opTriggerNote">',
-        '<small id="opCost">',
-        '<small id="opJournalNote">',
-        '<svg id="delayMeter" viewBox="0 0 200 42" aria-hidden="true"></svg>',
+        '<div id="opStages" aria-hidden="true"></div>',
+        '<svg id="delayMeter" viewBox="0 0 200 42" preserveAspectRatio="none" aria-hidden="true"></svg>',
         '<small id="pauseLine"><b id="pause"></b></small>',
         '<div id="costHighlights" class="cost-highlights">',
         "D1 a favor · H4 não contra",
-        "Limite ≤ 50%",
+        'id="delayHint"',
         "Fora de NY Late · pausa &gt; 1h",
         'id="costSpread"',
         '<dl id="costs" hidden>',
@@ -73,20 +69,28 @@ def test_ui_public_and_isolated(client: TestClient) -> None:
         'aria-controls="costs">Detalhes da cotação ▾',
         'id="contextDetailsToggle"',
         'aria-controls="contextGrid">Detalhes ▾',
-        'id="contextGrid"',
-        "Sem saída automática em clímax/ZN · encerrar antes das 17:00 NY.",
+        "Só spread · 0,01 lote = US$ 1/US$ 1",
     ):
         assert block in context
-    assert context.count('class="hint"') == 3
+    assert "opPipeline" not in context
     assert "Pausa estimada" not in context
-    pipeline = context.split('<ol id="opPipeline" class="op-pipeline" aria-label="Pipeline operacional">', 1)
-    assert re.findall(r"<li>(.*?)<strong", pipeline[1].split("</ol>", 1)[0]) == [
-        "1. Macro D1/H4",
-        "2. Sessão &amp; Pausa NY",
-        "3. Gatilho &amp; Atraso",
-        "4. Alvo T2 &amp; Custo",
-        "5. Gestão &amp; Diário",
-    ]
+    criteria = re.findall(r"<li>(.*?)</li>", context, re.S)
+    assert len(criteria) == 5
+    for card, (heading, status, detail) in zip(
+        criteria,
+        [
+            ("1. Macro D1/H4", "opMacro", "macro"),
+            ("2. Sessão &amp; Pausa NY", "opSession", "nySession"),
+            ("3. Gatilho &amp; Atraso", "opTrigger", "delayMeter"),
+            ("4. Alvo T2 &amp; Custo", "opTarget", "costHighlights"),
+            ("5. Gestão &amp; Diário", "opJournal", "opJournalNote"),
+        ],
+        strict=True,
+    ):
+        assert context.count(heading) == context.count(f'id="{detail}"') == 1
+        assert card.index(f"<h3>{heading}</h3>") < card.index(f'id="{status}"') < card.index(f'id="{detail}"')
+    assert context.count("encerrar") == 1
+    assert "Sem saída auto em clímax/ZN · encerrar &lt; 17h NY" in criteria[-1]
     assert "Alvo de referência: T2 (offset 0) · T1 mantido para comparação na calibração." in response.text
     cards = response.text.split('<div class="cards">', 1)[1].split("<details", 1)[0]
     assert cards.count('<section class="panel">') == 6
@@ -210,7 +214,9 @@ def test_ui_assets(client: TestClient, filename: str, mime: str) -> None:
     assert response.headers["content-security-policy"] == CSP
     if filename in {"app.js", "chart.js", "gradient.js"}:
         assert not re.search(
-            r"""innerHTML|\.style\s*\.|setAttribute\s*\(\s*["']style["']""", response.text, re.I
+            r"""innerHTML|outerHTML|insertAdjacentHTML|\.style\s*\.|setAttribute\s*\(\s*["']style["']""",
+            response.text,
+            re.I,
         )
         assert not re.search(r"[?&](?:x-api-key|api_key|key)=", response.text, re.I)
     if filename == "app.js":
@@ -218,6 +224,9 @@ def test_ui_assets(client: TestClient, filename: str, mime: str) -> None:
         assert " confirmada" not in response.text and "window.confirm" not in response.text
         for token in (
             "channelGuidance",
+            "Em operação · ",
+            "findOpenVerdict",
+            "registeredEntry",
             "channel-metrics",
             "Tamanho do CR",
             "Linha de 50%",
@@ -258,6 +267,8 @@ def test_ui_assets(client: TestClient, filename: str, mime: str) -> None:
     if filename == "chart.js":
         for token in (
             "attributionLogo: false",
+            'title: "Entrada registrada"',
+            "candles.removePriceLine(entryLine)",
             "HistogramSeries",
             'title: "RVOL 1,0x", axisLabelVisible: true',
             "rvol_20",

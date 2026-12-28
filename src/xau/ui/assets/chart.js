@@ -292,7 +292,23 @@ function drawLevels() {
   }
 }
 
-export function setLevels(f, vwap) {
+let entryLine;
+let entryPrice;
+function drawEntry() {
+  if (entryLine) {
+    candles.removePriceLine(entryLine);
+    entryLine = undefined;
+  }
+  if (Number.isFinite(entryPrice)) {
+    entryLine = candles.createPriceLine({
+      price: entryPrice, color: color("accent"), lineWidth: 1, lineStyle: LineStyle.Solid,
+      axisLabelVisible: true, title: "Entrada registrada",
+    });
+  }
+}
+
+export function setLevels(f, vwap, registeredEntry) {
+  entryPrice = f && Number.isFinite(registeredEntry) ? registeredEntry : undefined;
   for (const overlay of overlays) {
     const prices = f ? overlay.read(f, vwap) : [];
     overlay.prices = prices;
@@ -300,6 +316,7 @@ export function setLevels(f, vwap) {
     overlay.input.parentNode.title = overlay.input.disabled ? "Sem nível no dossiê" : prices.map(price).join(" – ");
   }
   drawLevels();
+  drawEntry();
 }
 
 export function theme(dark) {
@@ -316,4 +333,5 @@ export function theme(dark) {
     downColor: color("down"), wickDownColor: color("down"),
   });
   drawLevels();
+  drawEntry();
 }
