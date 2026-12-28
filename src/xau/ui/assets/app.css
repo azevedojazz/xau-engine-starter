@@ -102,8 +102,11 @@ main > .panel, .cards, details { margin-bottom: 12px }
 .toolbar { color: var(--ink) }
 #statusBanner { color: var(--gold); font-weight: 600 }
 .toolbar .badge, #riskLabel { background: color-mix(in srgb, currentColor 9%, var(--panel)) }
-.refresh { width: 100%; justify-content: space-between; font-size: 13px }
-.refresh label { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; white-space: nowrap }
+.refresh { width: 100%; flex-wrap: nowrap; font-size: 13px }
+.refresh label { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; white-space: nowrap }
+.refresh select { flex: 1 1 auto }
+.refresh select, .refresh button { height: 40px; padding-block: 0; line-height: 20px }
+.refresh button { display: grid; place-items: center }
 .refresh button, .price strong { flex-shrink: 0; white-space: nowrap }
 .orphan-open {
   margin-top: 10px; padding: 6px 10px; border-radius: 8px; color: var(--gold);
@@ -118,11 +121,16 @@ main > .panel, .cards, details { margin-bottom: 12px }
 .orphan-open .link-chip { width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere }
 .signal [role="status"] { min-width: 0; flex: 1 1 60%; overflow-wrap: anywhere }
 #openActiveTrade { margin-top: 4px; display: block }
-.signal { margin-top: 12px; justify-content: space-between }
+.signal { margin-top: 12px; justify-content: space-between; padding-inline-start: 24px }
 #signal, .price strong { font-size: clamp(24px, 2.2vw, 28px) }
 #signal, .price strong, .cards strong { font-weight: 600; line-height: 1.1; letter-spacing: -.015em }
-#signal::before { content: ""; display: inline-block; width: .52em; height: .52em; margin-right: .45em; border-radius: 50%; background: currentColor; vertical-align: .1em }
-.price { color: var(--ink); margin-left: 0; display: flex; align-items: center; gap: 8px }
+#signal { position: relative }
+#signal::before {
+  content: ""; position: absolute; inset-inline-start: -24px; top: .55em; transform: translateY(-50%);
+  width: 12px; height: 12px; border-radius: 50%; background: currentColor;
+}
+#reason:not(:empty) { margin-top: 4px; line-height: 20px }
+.price { color: var(--ink); margin-left: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
 .price small { font-size: 12px }
 .segments { gap: 2px; padding: 3px; background: var(--bg); border-radius: 10px }
 .segments button { background: transparent; color: var(--muted); min-width: 40px; padding: 4px 8px; border-color: transparent }
