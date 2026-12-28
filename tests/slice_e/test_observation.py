@@ -26,7 +26,10 @@ from xau.services.observation import observation
 )
 def test_thresholds(atr, rvol, a, v, alert):
     o = observation({"volatility": {"atr_ratio_20": atr}, "volume": {"rvol_20": rvol}})
-    assert o["filters"] == {"atr": a, "rvol": v, "atr_rvol": a and v, "h1": MISSING}
+    assert {k: o["filters"][k] for k in ("atr", "rvol", "atr_rvol")} == {
+        "atr": a, "rvol": v, "atr_rvol": a and v
+    }
+    assert o["filters"]["h1"] == MISSING
     assert o["rvol_alert"] is alert
 
 
@@ -76,6 +79,41 @@ def test_filter_denominators():
     assert none["avg_r_per_entry"] == MISSING and none["avg_r_per_opportunity"] == 0
 
 
+@pytest.mark.parametrize("side,aligned", [("buy", True), ("sell", False), (None, MISSING)])
+def test_strength_alignment_without_adx_cutoff(side, aligned):
+    close = "2026-12-10T16:00:00Z"
+    adx = {"adx_14": 9, "plus_di": 15, "minus_di": 12}
+    block = {"last_bar_close_utc": close, "adx": adx}
+    payload = {"asof_utc": close, "price": block, "flow": block, "trend": {"h1": block, "h4": block}}
+    o = observation(payload, side)
+    assert {o["filters"][k] for k in ("di_m15", "di_h1", "di_h4", "di_h1_h4")} == {aligned}
+    assert o["strength"]["h4"]["direction"] == "buy"
+    adx["minus_di"] = 15
+    assert observation(payload, "sell")["filters"]["di_h1_h4"] is False
+    assert observation(payload)["strength"]["m15"]["direction"] == "neutral"
+    adx["minus_di"] = 25
+    assert observation(payload, "sell")["filters"]["di_h1_h4"] is True
+    adx["adx_14"] = True
+    assert observation(payload, "sell")["filters"]["di_h1_h4"] == MISSING
+
+
+@pytest.mark.parametrize(
+    "close,status",
+    [
+        ("2026-12-10T15:00:00Z", "stale"),
+        ("2026-12-10T16:00:01Z", "unavailable"),
+        ("2026-12-10T16:00:00", "unavailable"),
+        (MISSING, "unavailable"),
+    ],
+)
+def test_old_or_future_strength_excluded(close, status):
+    data = {"last_bar_close_utc": close, "adx": {"adx_14": 50, "plus_di": 1, "minus_di": 10}}
+    o = observation({"asof_utc": "2026-12-10T16:00:00Z", "trend": {"h1": data}}, "sell")
+    assert o["strength"]["h1"]["status"] == status
+    assert o["strength"]["h1"]["direction"] == MISSING
+    assert o["filters"]["di_h1"] == o["filters"]["di_h1_h4"] == MISSING
+
+
 def test_frozen_context_by_source(client, factory, clock):
     clock.now = START
     for source, ratio in [("mt5_push", 1.5), ("twelvedata", 1)]:
@@ -86,6 +124,12 @@ def test_frozen_context_by_source(client, factory, clock):
             volatility={"atr_ratio_20": ratio},
             volume={"rvol_20": 2},
         )
+        if source == "mt5_push":
+            payload["trend"] = {
+                tf: {"last_bar_close_utc": "2026-12-10T15:00:00Z",
+                     "adx": {"adx_14": 10, "plus_di": 30, "minus_di": 20}}
+                for tf in ("h1", "h4")
+            }
         insert_dossier(factory, source, payload)
         request = body(dossier_id=source, entry=4080, stop=4070)
         saved = post(client, request)
@@ -102,5 +146,7 @@ def test_frozen_context_by_source(client, factory, clock):
     assert groups["mt5_push"]["atr_rvol"]["n_excluded"] == 1
     assert groups["twelvedata"]["atr_rvol"]["n_kept"] == 1
     assert groups["mt5_push"]["h1"]["n_unknown"] == 1
+    assert groups["mt5_push"]["di_h1_h4"]["n_kept"] == 1
+    assert groups["twelvedata"]["di_h1_h4"]["n_unknown"] == 1
     md = client.get(PATH + ".md", headers=hdr("read"), params=params).text
     assert "ATR + RVOL | 1 | 0 | 1 | 0" in md

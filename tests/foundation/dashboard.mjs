@@ -666,8 +666,18 @@ Object.defineProperty(get("closed_at"), "value", {
 });
 get("filter").value = "all";
 const observed = { asof_utc: "2026-12-10T18:00:00Z", atr: 1.3999, rvol: 2, body_source: "last",
+  strength: {
+    m15: { status: "ok", adx: 15.12, plus_di: 18.18, minus_di: 21.11, direction: "sell" },
+    h1: { status: "ok", adx: 34, plus_di: 30, minus_di: 15, direction: "buy" },
+    h4: { status: "stale", close_utc: to },
+  },
   h1_direction: "buy", h1_close_utc: to, body_atr: 0.6225, rvol_alert: true, filters: { atr: true, rvol: true, h1: true } };
 app.cards({ ...currentDossier, observation: observed });
+const pressure = get("strengthComparison").firstChild;
+assert.match(pressure.children[2].textContent, /divergentes/);
+assert.equal(pressure.children[1].children[1].children[4].textContent, "Venda");
+assert.equal(pressure.children[1].children[2].children[4].textContent, "Compra");
+assert.equal(pressure.children[1].children[3].children[1].textContent, "Vela desatualizada");
 assert.match(get("doubleH1").textContent, /Alta.*a favor da compra/);
 assert.match(get("doubleH1").textContent, /fechamento .*\sBRT/);
 assert.match(get("breakoutFacts").children[2].textContent, /62,25%/);
@@ -677,6 +687,10 @@ assert.match(get("atrRef").textContent, /0,80× a 1,40/);
 assert.match(get("breakoutFacts").children[1].textContent, /alerta sem veto/);
 app.showDetail({ ...verdict, observation: { ...observed, h1_direction: "sell", filters: { h1: false } } });
 assert.match(get("frozenFacts").children[3].textContent, /Baixa.*contra a compra/);
+app.cards({ ...currentDossier, flow: { adx: { adx_14: 42, plus_di: 34, minus_di: 6 } },
+  observation: { ...observed, strength: { m15: { status: "stale" } } } });
+assert.equal(get("strength").textContent, "Vela desatualizada");
+assert.equal(get("diBias").textContent, "");
 app.cards({ ...currentDossier, observation: { ...observed, rvol: 0.76, rvol_alert: false,
   filters: { rvol: false, atr: "missing" } } });
 assert.match(get("volumeRef").textContent, /^Fora/);
@@ -684,6 +698,8 @@ assert.match(get("atrRef").textContent, /^Sem dados/);
 app.cards(currentDossier);
 assert.equal(get("volumeRef").classList.contains("outside"), false);
 assert.equal(get("breakoutFacts").children.length, 0);
+assert.equal(get("strengthComparison").children.length, 0);
+assert.match(get("frozenFacts").children[4].children[2].textContent, /divergentes/);
 assert.equal(get("doubleH1").textContent, "");
 assert.match(get("frozenFacts").children[3].textContent, /Baixa.*contra a compra/);
 app.showDetail(verdict);

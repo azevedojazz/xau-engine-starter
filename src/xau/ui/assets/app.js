@@ -1443,12 +1443,50 @@ const biasLabel = dir => dir === "buy" ? "Alta" : dir === "sell" ? "Baixa" : "�
 function h1Reading(o) {
   const dir = o?.h1_direction;
   const time = known(o?.h1_close_utc) ? " · fechamento " + brt(o.h1_close_utc) + "\u00a0BRT" : "";
+  if (o?.strength?.h1?.status === "stale") return "Vela desatualizada" + time;
   if (dir === "mixed") return "Sem alinhamento · misto ou empate" + time;
   if (!["buy", "sell"].includes(dir)) return "Indisponível" + time;
   const agree = o.filters?.h1;
   const side = (dir === "buy") === agree ? "compra" : "venda";
   const alignment = typeof agree === "boolean" ? (agree ? " · a favor da " : " · contra a ") + side : "";
   return biasLabel(dir) + alignment + time;
+}
+
+const adxLabel = value => !Number.isFinite(value) ? "" : value < 20 ? "Lateral" : value > 30 ? "Forte" : "Moderado";
+
+function strengthPanel(readings) {
+  const panel = node("div", "", "strength-panel");
+  const table = node("table", "");
+  const header = node("tr", "");
+  for (const label of ["Período", "ADX 14", "+DI", "−DI", "Pressão"]) header.append(node("th", label));
+  table.append(header);
+  const sides = new Set();
+  for (const tf of ["m15", "h1", "h4"]) {
+    const r = readings[tf];
+    const tr = node("tr", "");
+    const label = node("th", tf.toUpperCase());
+    label.setAttribute("scope", "row");
+    if (known(r?.close_utc)) label.append(node("small", brt(r.close_utc)));
+    tr.append(label);
+    if (r?.status !== "ok") {
+      const note = node("td", r?.status === "stale" ? "Vela desatualizada" : "Sem dados", "muted");
+      note.setAttribute("colspan", "4");
+      tr.append(note);
+    } else {
+      const adx = node("td", price(r.adx));
+      adx.append(node("small", adxLabel(r.adx)));
+      const direction = r.direction;
+      if (direction === "buy" || direction === "sell") sides.add(direction);
+      const bias = direction === "buy" ? "Compra" : direction === "sell" ? "Venda" : "Neutra";
+      tr.append(adx, node("td", price(r.plus_di)), node("td", price(r.minus_di)),
+        node("td", bias, direction === "buy" ? "positive" : direction === "sell" ? "negative" : "muted"));
+    }
+    table.append(tr);
+  }
+  panel.append(node("h3", "Força por período · execução M15"), table,
+    node("small", (sides.size > 1 ? "Pressões divergentes. " : "") +
+      "Fechamentos em BRT. O ADX mede força e os DIs indicam direção. Sem veto de entrada."));
+  return panel;
 }
 
 function breakoutFacts(id, o) {
@@ -1463,9 +1501,10 @@ function breakoutFacts(id, o) {
     node("small", (frozen ? "Dossiê congelado · " : "Dossiê · ") + brt(o.asof_utc) + " BRT", "muted"),
     node("div", "ATR " + ratioText(o.atr) + " " + label(o.filters.atr) +
       " · RVOL " + ratioText(o.rvol) + " " + label(o.filters.rvol) + alert),
-    node("div", "ADX " + price(o.adx) + " · Corpo/ATR " + rate(o.body_atr) + " (" + source + ")"),
-    node("div", "D1 " + biasLabel(o.d1) + " · H4 " + biasLabel(o.h4) + (frozen ? " · H1 " + h1Reading(o) : "")),
+    node("div", (o.strength ? "" : "ADX " + price(o.adx) + " · ") + "Corpo/ATR " + rate(o.body_atr) + " (" + source + ")"),
+    node("div", "Médias · D1 " + biasLabel(o.d1) + " · H4 " + biasLabel(o.h4) + (frozen ? " · H1 " + h1Reading(o) : "")),
   );
+  if (frozen && o.strength) box.append(strengthPanel(o.strength));
 }
 
 function experimentalReference(id, range, flags, key) {
@@ -1479,12 +1518,15 @@ function experimentalReference(id, range, flags, key) {
 function cards(data) {
   const o = data?.observation;
   breakoutFacts("breakoutFacts", o);
+  $("strengthComparison").replaceChildren();
+  if (o?.strength) $("strengthComparison").append(strengthPanel(o.strength));
   $("breakout").hidden = !o?.filters;
   $("doubleH1").textContent = o?.filters ? h1Reading(o) : "";
   experimentalReference("volumeRef", "≥ 0,80×", o?.filters, "rvol");
   experimentalReference("atrRef", "0,80× a 1,40×", o?.filters, "atr");
   const v = data?.volume;
-  const a = data?.flow.adx;
+  const staleM15 = o?.strength?.m15?.status === "stale";
+  const a = staleM15 ? undefined : data?.flow?.adx;
   const vol = data?.volatility;
   const f = data?.fimathe;
   const triggerClose = triggerCloseIso(f);
@@ -1501,7 +1543,7 @@ function cards(data) {
   $("volatility").textContent = volatility[vol?.volatility_regime] ?? "";
   const adx = a?.adx_14;
   $("adx").textContent = "ADX " + price(adx);
-  $("strength").textContent = !Number.isFinite(adx) ? "" : adx < 20 ? "Lateral" : adx > 30 ? "Forte" : "Moderado";
+  $("strength").textContent = staleM15 ? "Vela desatualizada" : adxLabel(adx);
   const risk = data?.calendar.news_risk.score_1_5;
   const tone = !Number.isFinite(risk) ? "neutral" : risk >= 4 ? "red" : risk === 3 ? "amber" : "green";
   $("risk").dataset.tone = tone;
@@ -2048,8 +2090,10 @@ function renderFilters(comparison) {
   if (!comparison) return;
   box.append(node("h3", "Filtros experimentais · entradas registradas"),
     node("small", "Simulação mecânica por fonte · sem pass ou espera. Base elegível de cada filtro. " +
-      "Excluídas valem 0 R por oportunidade. Desconhecidas ficam fora. Mínimo de " + comparison.minimum + " mantidas."));
-  const labels = { atr: "ATR", rvol: "RVOL", atr_rvol: "ATR + RVOL", h1: "H1 duplo" };
+      "Excluídas valem 0 R por oportunidade. Desconhecidas ficam fora. Mínimo de " + comparison.minimum + " mantidas. " +
+      "DI compara a pressão com o lado da entrada, sem corte de ADX."));
+  const labels = { atr: "ATR", rvol: "RVOL", atr_rvol: "ATR + RVOL", h1: "H1 duplo",
+    di_m15: "DI M15", di_h1: "DI H1", di_h4: "DI H4", di_h1_h4: "DI H1 + H4" };
   const sources = Object.entries(comparison.by_source ?? {});
   if (!sources.length) box.append(node("small", "Sem entradas avaliáveis."));
   for (const [source, groups] of sources) {

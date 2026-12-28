@@ -95,7 +95,16 @@ def _paired(group: list[tuple[VerdictRow, Outcome]], minimum: int) -> dict[str, 
     }
 
 
-FILTERS = {"atr": "ATR", "rvol": "RVOL", "atr_rvol": "ATR + RVOL", "h1": "H1 duplo"}
+FILTERS = {
+    "atr": "ATR",
+    "rvol": "RVOL",
+    "atr_rvol": "ATR + RVOL",
+    "h1": "H1 duplo",
+    "di_m15": "DI M15",
+    "di_h1": "DI H1",
+    "di_h4": "DI H4",
+    "di_h1_h4": "DI H1 + H4",
+}
 
 
 def _filters(samples: list[tuple[dict[str, Any], float]], minimum: int) -> dict[str, Any]:
@@ -365,7 +374,8 @@ def weekly_markdown(report: dict[str, Any]) -> str:
                 "",
                 f"## Entradas registradas · simulação mecânica · {source}",
                 f"Mínimo de {comparison['minimum']} mantidas. Excluídas valem 0 R por oportunidade. "
-                "Desconhecidas ficam fora da base elegível. Sem pass ou espera.",
+                "Desconhecidas ficam fora da base elegível. Sem pass ou espera. "
+                "DI exige pressão na direção da entrada, sem corte de ADX.",
                 "",
                 "| Filtro | Elegíveis | Mantidas | Excluídas | Desconhecidas | R base | "
                 "R/entrada | R/oportunidade | Amostra |",

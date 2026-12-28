@@ -61,3 +61,23 @@ Cada filtro compara a média R da própria base elegível com a média R das
 mantidas e com a soma R das mantidas dividida pelas elegíveis (excluídas
 valem 0 R). Denominador vazio produz `missing`. A comparação é inconclusiva
 com menos de `calib_min_sample` mantidas, mesmo quando há médias descritivas.
+
+### Força por período
+
+O M15 continua sendo o período de execução. O painel e o Diário mostram
+`observation.strength` em M15, H1 e H4. Cada linha usa a última vela fechada
+do próprio período na mesma fonte e exibe o horário de fechamento em BRT.
+O ADX de Wilder (14) mede a força. A pressão é compradora se +DI > −DI,
+vendedora se −DI > +DI e neutra no empate, usando as duas casas exibidas.
+As leituras podem divergir entre períodos ou das médias móveis. Nenhuma
+divergência muda o gate, as saídas ou a gestão.
+
+O cálculo exige pelo menos 28 velas. Um fechamento com idade de um período
+inteiro ou mais no instante do dossiê é marcado como desatualizado. Horário
+futuro, ausente ou sem fuso não serve para comparação. O Diário não preenche
+lacunas de dossiês antigos com dados de hoje.
+
+A calibração compara `di_m15`, `di_h1`, `di_h4` e `di_h1_h4` com a base
+elegível de cada filtro. A pressão deve coincidir com a entrada, sem limiar de
+ADX. Empate não confirma. A combinação exige os dois períodos disponíveis e
+alinhados. Amostra suficiente para exibir médias não prova ganho estatístico.

@@ -367,3 +367,15 @@ footer { padding: 20px 0 32px; line-height: 2 }
 #filterSummary h3 { margin: 12px 0 4px }
 .reference:empty { display: none }
 .filter-grid article { border-top: 1px solid var(--line); padding: 8px 0 }
+#breakoutFacts + h2, #frozenFacts .strength-panel { margin-top: 12px }
+#strengthComparison:empty { display: none }
+.strength-panel { max-width: 650px }
+.strength-panel table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 13px }
+.strength-panel :is(th, td) { text-align: right; padding: 6px 0; border-bottom: 1px solid var(--line) }
+.strength-panel th:first-child { text-align: left }
+.strength-panel tr:first-child th { color: var(--muted); font-weight: 500 }
+.strength-panel table small { font-size: 11px; font-weight: 400 }
+.strength-panel td:last-child { font-weight: 600 }
+@media (max-width: 360px) {
+  .strength-panel table { font-size: 12px }
+}
