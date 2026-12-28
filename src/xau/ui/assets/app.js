@@ -553,7 +553,7 @@ function openForPlan(planId) {
 }
 
 function supersededList(v) {
-  return v.superseded_by?.length ? v.superseded_by : (supersededVerdicts.get(v.verdict_id) ?? []);
+  return [...new Set([...(supersededVerdicts.get(v.verdict_id) ?? []), ...(v.superseded_by ?? [])])];
 }
 
 function superseded(v) {
@@ -587,11 +587,11 @@ function recordSuperseded(oldId, newId) {
     const data = { ...prev.data, superseded_by: supersededList(prev.data) };
     verdictCache.set(oldId, { data, seq: prev.seq });
   }
+  if (selected?.verdict_id === oldId) syncSelectedDetail();
 }
 
 function mergeMonotonic(v) {
   const id = v.verdict_id;
-  if (known(v.supersedes)) recordSuperseded(v.supersedes, id);
   if (v.superseded_by?.length) {
     const existing = supersededVerdicts.get(id) ?? [];
     supersededVerdicts.set(id, [...new Set([...existing, ...v.superseded_by])]);
@@ -607,8 +607,10 @@ function mergeMonotonic(v) {
 
 function canonicalVerdict(v) {
   if (!v) return v;
-  const cached = verdictCache.get(v.verdict_id)?.data;
-  return cached ? mergeMonotonic(cached) : mergeMonotonic(v);
+  const data = verdictCache.get(v.verdict_id)?.data ?? v;
+  const canon = { ...data, superseded_by: supersededList(data) };
+  if (hasRealResult(canon)) canon.executed = true;
+  return canon;
 }
 
 function acceptVerdict(v, seq, { force = false, fromOpenQuery = false } = {}) {
@@ -626,20 +628,17 @@ function acceptVerdict(v, seq, { force = false, fromOpenQuery = false } = {}) {
         if (!older) regressed = true;
       }
     }
-    merged.superseded_by = supersededList({
-      ...merged,
-      superseded_by: [...new Set([
-        ...(prev.data.superseded_by ?? []),
-        ...(v.superseded_by ?? []),
-        ...(supersededVerdicts.get(id) ?? []),
-      ])],
-    });
+    merged.superseded_by = [...(prev.data.superseded_by ?? []), ...(v.superseded_by ?? [])];
     if (hasRealResult(merged)) {
       if (!older && v.executed === false) regressed = true;
       merged.executed = true;
     } else if (prev.data.executed === true && v.executed === false) {
-      executedConflict = true;
-      if (!fromOpenQuery) merged.executed = true;
+      const keepExecuted = !fromOpenQuery && (older || !openLoaded || openTruncated ||
+        seq < openSnapshotSeq || openVerdicts.some(o => o.verdict_id === id));
+      if (keepExecuted) {
+        executedConflict = true;
+        merged.executed = true;
+      }
     }
     const data = mergeMonotonic(merged);
     verdictCache.set(id, { data, seq: Math.max(prev.seq, seq) });
@@ -671,8 +670,8 @@ function reconcileVerdicts(list, { fromOpenQuery = false, seq = verdictSeq, auth
         if (!openLoaded || byId.has(id)) byId.set(id, canon);
         else if (seq > openSnapshotSeq && seq > verdictMutationSeq) needsOpenRefresh = true;
       }
-      if (!isIrreversiblyClosed(canon) && !superseded(canon) &&
-          ((v.executed === false && (byId.has(id) || executedConflict)) || regressed)) {
+      if (regressed || (v.executed === false && !isIrreversiblyClosed(canon) &&
+          (byId.has(id) || executedConflict))) {
         needsOpenRefresh = true;
       }
     }
@@ -718,6 +717,7 @@ function savedVerdict(saved, oldId) {
   recent = recent.map(v => v.verdict_id === saved.verdict_id ? saved : v);
   if (!openLoaded && isOpenExecution(saved) && !recent.some(v => v.verdict_id === saved.verdict_id))
     recent.unshift(saved);
+  syncSelectedDetail();
   checks();
 }
 
@@ -1093,10 +1093,12 @@ function countdown() {
   const minutes = dossier?.calendar.next_high_impact?.minutes_until;
   const initial = Number.isFinite(minutes) ? minutes : dossier?.management.next_event_minutes;
   const elapsed = Math.floor((currentClockMs() - eventStart) / 60000);
-  const { kind, remaining, refMs } = marketPauseState(dossier);
+  const openVerdict = findOpenVerdict();
+  const hasAnyOpen = Boolean(openVerdict || (!verdictAccessDenied && openLoaded && openVerdicts.length));
+  const { kind, remaining, refMs } = dossier ? marketPauseState(dossier)
+    : hasAnyOpen ? clockPauseState() : marketPauseState(dossier);
   const previousTone = $("opSession").className;
   const previousText = $("opSession").textContent;
-  const openVerdict = findOpenVerdict();
   sessionStep(dossier, openVerdict);
   const changed = $("opSession").className !== previousTone || $("opSession").textContent !== previousText;
   if (changed) renderProgress(dossier, openVerdict);
@@ -1697,7 +1699,7 @@ function checks() {
     decisionContext(dossier, openVerdict);
     if (!recording && dossier) countdown();
     renderPermanence(dossier, openVerdict);
-  } else if (!verdictAccessDenied && openLoaded && openVerdicts.length) {
+  } else {
     sessionStep(undefined, openVerdict);
     renderProgress(undefined, openVerdict);
   }
@@ -1849,7 +1851,6 @@ function renderVerdictRows() {
 }
 
 function renderVerdicts(data, seq, retry = true) {
-  if (retry) verdictRowsRetried = false;
   verdicts = reconcilePartial(data.verdicts, seq, retry);
   if ($("filter").value === "all") {
     recent = verdicts.filter(v => !isStaleOpenRow(v));
@@ -1894,6 +1895,7 @@ function loadOpenVerdicts(retry = true) {
 }
 
 function loadVerdicts(retry = true) {
+  if (retry) verdictRowsRetried = false;
   if (verdictAccessDenied) return;
   const filter = $("filter").value;
   if (filter === "all") requests.delete("recent");
@@ -2030,7 +2032,7 @@ function syncSelectedDetail() {
     return;
   }
   $("correctOpen").hidden = !canWrite();
-  if (!$("correctForm").hidden && !Number.isFinite(prevFill) && Number.isFinite(canon.fill_price)) {
+  if (!$("correctForm").hidden && !samePrice(prevFill, canon.fill_price) && Number.isFinite(canon.fill_price)) {
     syncCorrectFill();
     $("resultStatus").textContent = "Entrada real atualizada para " + price(canon.fill_price) + " — revise antes de confirmar.";
   } else if (externalEdit) {
@@ -2107,13 +2109,11 @@ function syncCorrectFill() {
 $("correctExecuted").onchange = syncCorrectFill;
 $("correctOpen").onclick = () => {
   if (!canWrite() || !selected) return;
-  selected = canonicalVerdict(selected);
-  if (superseded(selected)) {
-    syncSelectedDetail();
-    return;
-  }
+  const v = canonicalVerdict(selected);
+  syncSelectedDetail();
+  if (superseded(v)) return;
   $("correctForm").hidden = false;
-  $("correctExecuted").value = String(selected.executed === true);
+  $("correctExecuted").value = String(v.executed === true);
   syncCorrectFill();
   $("correctNotes").focus();
 };
@@ -2126,10 +2126,12 @@ $("correctForm").onsubmit = async event => {
   event.preventDefault();
   if (!canWrite() || !selected || $("submitCorrect").disabled) return;
   const v = canonicalVerdict(selected);
+  const prevFillHidden = $("correctFillWrap").hidden;
+  const prevFillText = $("correctFillValue").textContent;
   if (JSON.stringify(v) !== JSON.stringify(selected)) syncSelectedDetail();
   if (superseded(v)) return;
   if (v.action === "enter" && $("correctExecuted").value === "true" &&
-      Number.isFinite(v.fill_price) && $("correctFillWrap").hidden) {
+      Number.isFinite(v.fill_price) && (prevFillHidden || prevFillText !== price(v.fill_price))) {
     syncCorrectFill();
     $("resultStatus").textContent = "Entrada real atualizada para " + price(v.fill_price) + " — revise antes de confirmar.";
     return;
@@ -2551,10 +2553,8 @@ let connected = false, refreshing = false;
 async function refresh(manualRefresh = true) {
   if (!key || recording || reloading || refreshing) return;
   const closeMode = $("interval").value === "close";
-  if (manualRefresh) {
-    barRetries = 0;
-    verdictRowsRetried = false;
-  }
+  verdictRowsRetried = false;
+  if (manualRefresh) barRetries = 0;
   refreshing = true;
   clearTimeout(timer);
   $("refresh").disabled = true;
