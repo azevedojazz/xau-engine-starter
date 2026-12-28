@@ -1,0 +1,87 @@
+name: XAU Engine Sync
+
+permissions: {}
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Forçar sincronização de preço, calendário e notícias ignorando cooldown"
+        type: boolean
+        required: false
+        default: false
+  # Agendamento desligado por padrão para evitar falhas antes de configurar os secrets
+  # e não consumir minutos grátis do GitHub Actions em repositório privado.
+  # Para uso 24/5 a cada 12 min, prefira o cron-job.org (veja docs/deploy-free.md).
+  # Se quiser agendar aqui, descomente o bloco abaixo após configurar XAU_API_URL e XAU_INGEST_KEY:
+  # schedule:
+  #   - cron: "*/15 7-21 * * 1-5"
+
+concurrency:
+  group: xau-engine-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trigger POST /v1/internal/sync
+        env:
+          XAU_API_URL: ${{ secrets.XAU_API_URL }}
+          XAU_INGEST_KEY: ${{ secrets.XAU_INGEST_KEY }}
+          FORCE_SYNC: ${{ inputs.force || false }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${XAU_API_URL}" || "${XAU_API_URL}" != https://* ]]; then
+            echo "Erro: configure o secret XAU_API_URL começando com https://" >&2
+            exit 1
+          fi
+          if [[ -z "${XAU_INGEST_KEY}" ]]; then
+            echo "Erro: configure o secret XAU_INGEST_KEY" >&2
+            exit 1
+          fi
+
+          url="${XAU_API_URL%/}/v1/internal/sync"
+          resp="$(mktemp)"
+          trap 'rm -f "$resp"' EXIT
+
+          curl_args=(
+            -s
+            --max-time 60
+            --retry 1
+            --retry-delay 10
+            -X POST
+            -H "X-API-Key: ${XAU_INGEST_KEY}"
+            -o "$resp"
+            -w "%{http_code}"
+          )
+          if [[ "${FORCE_SYNC}" == "true" ]]; then
+            curl_args+=(-H "Content-Type: application/json" -d '{"force":true}')
+          fi
+
+          http_code="$(curl "${curl_args[@]}" "$url")"
+          if [[ "$http_code" -lt 200 || "$http_code" -ge 300 ]]; then
+            echo "Sync HTTP $http_code" >&2
+            exit 1
+          fi
+          python3 - "$resp" <<'PY'
+          import json
+          import re
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as response:
+              components = json.load(response)["components"]
+          if not isinstance(components, dict) or not components:
+              sys.exit("Invalid sync response")
+          failed = False
+          for name, status in components.items():
+              if name not in {"price", "calendar", "news"} or not isinstance(status, str):
+                  sys.exit("Invalid sync component")
+              if not re.fullmatch(r"synced|unconfigured|error|skipped_[a-z_]+", status):
+                  sys.exit("Unknown sync status")
+              print(name, status)
+              failed |= status == "error"
+          sys.exit(int(failed))
+          PY

@@ -1,0 +1,43 @@
+name: XAU Engine Calendar Sync
+
+permissions: {}
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: xau-engine-calendar-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download and ingest Forex Factory calendar
+        env:
+          XAU_API_URL: ${{ secrets.XAU_API_URL }}
+          XAU_INGEST_KEY: ${{ secrets.XAU_INGEST_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$XAU_API_URL" || -z "$XAU_INGEST_KEY" ]]; then
+            echo "Calendar sync skipped. Configure both XAU_API_URL and XAU_INGEST_KEY secrets."
+            if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then exit 0; fi
+            exit 1
+          fi
+          if [[ "$XAU_API_URL" != https://* ]]; then
+            echo "XAU_API_URL must start with https://" >&2
+            exit 1
+          fi
+
+          tmp="$(mktemp)"
+          trap 'rm -f "$tmp"' EXIT
+          curl -fsSL --max-time 30 --retry 2 --retry-delay 5 -H "Accept: application/json" \
+            -o "$tmp" https://nfs.faireconomy.media/ff_calendar_thisweek.json
+          status="$(curl -sS --max-time 60 --retry 2 --retry-delay 10 \
+            -H "Content-Type: application/json" -H "X-API-Key: ${XAU_INGEST_KEY}" \
+            --data-binary "@$tmp" -o /dev/null -w "%{http_code}" "${XAU_API_URL%/}/v1/ingest/calendar")"
+          echo "Calendar ingestion HTTP $status"
+          [[ "$status" == 2?? ]]

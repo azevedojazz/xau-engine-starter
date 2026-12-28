@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Acesso restrito</title>
+  <link rel="icon" href="/ui/assets/favicon.svg">
+  <link rel="stylesheet" href="/ui/assets/login.css">
+</head>
+<body>
+  <main>
+    <img src="/ui/assets/favicon.svg" width="52" height="52" alt="">
+    <h1>Acesso restrito</h1>
+    <form method="post" action="/ui/login">
+      <label for="password">Senha</label>
+      <input type="password" name="password" autocomplete="current-password" required autofocus id="password">
+      <p role="alert"><!-- error --></p>
+      <label class="remember"><input type="checkbox" name="remember" value="1" checked> Manter conectado por 7 dias</label>
+      <button type="submit">Entrar</button>
+    </form>
+  </main>
+</body>
+</html>

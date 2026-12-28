@@ -1,0 +1,306 @@
+"""Calibração semanal em UTC, sem gravar resultados ou alterar vereditos."""
+
+from bisect import bisect_left, bisect_right
+from collections import Counter
+from datetime import datetime, timedelta
+from statistics import fmean
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, aliased
+
+from xau.calc.fimathe.result import missing_paths
+from xau.calc.types import MISSING, Timeframe
+from xau.models import DossierRow, VerdictRow
+from xau.services.bars_repo import load_closed_bars
+from xau.services.gate import load_gate_config
+from xau.services.outcomes import Outcome, first_m15_open, label_outcome
+from xau.settings import Settings
+
+BUCKETS = (("0.70-0.79", 0.70), ("0.80-0.89", 0.80), ("0.90+", 0.90))
+
+
+def _stats(group: list[Outcome], minimum: int) -> dict[str, Any]:
+    n = len(group)
+    green = sum(o.green for o in group)
+    t2 = [o.green_t2 for o in group if o.green_t2 != MISSING]
+    mfe = [o.mfe_atr for o in group if o.mfe_atr != MISSING]
+    mae = [o.mae_atr for o in group if o.mae_atr != MISSING]
+    return {
+        "n": n,
+        "green": green,
+        "green_rate": round(green / n, 10) if n else MISSING,
+        "green_t2": sum(t2) if t2 else MISSING,
+        "green_t2_rate": round(sum(t2) / len(t2), 10) if t2 else MISSING,
+        "hit_stop_first": sum(o.hit_stop_first for o in group),
+        "avg_mfe_atr": round(fmean(mfe), 10) if mfe else MISSING,
+        "avg_mae_atr": round(fmean(mae), 10) if mae else MISSING,
+        "avg_r": round(fmean(o.r_multiple for o in group), 10) if n else MISSING,
+        "status": "inconclusive" if n < minimum else "ok",
+    }
+
+
+def _alignment(payload: dict[str, Any], side: str | None) -> str:
+    trend = payload.get("trend", {})
+    if not isinstance(trend, dict):
+        return "unknown"
+    directions = []
+    for tf in ("d1", "h4"):
+        block = trend.get(tf)
+        if not isinstance(block, dict):
+            return "unknown"
+        fast, slow = block.get("ema50"), block.get("ema200")
+        if fast == slow and all(isinstance(v, int | float) and not isinstance(v, bool) for v in (fast, slow)):
+            return "unknown"
+        directions.append(block.get("ema50_gt_ema200"))
+    d1, h4 = directions
+    if side not in ("buy", "sell") or not isinstance(d1, bool) or not isinstance(h4, bool):
+        return "unknown"
+    if d1 != (side == "buy"):
+        return "d1_against"
+    return "aligned_d1_h4" if h4 == d1 else "d1_aligned_h4_against"
+
+
+def _paired(group: list[tuple[VerdictRow, Outcome]], minimum: int) -> dict[str, Any]:
+    executed = [(row.manual_result_r, o.r_multiple) for row, o in group if row.executed is True]
+    pairs = [(m, r) for m, r in executed if m is not None]
+    manual = round(fmean(m for m, _ in pairs), 10) if pairs else MISSING
+    mechanical = round(fmean(r for _, r in pairs), 10) if pairs else MISSING
+    return {
+        "n_executed": len(executed),
+        "n_paired": len(pairs),
+        "n_missing_manual": len(executed) - len(pairs),
+        "avg_manual_r": manual,
+        "avg_mechanical_r_paired": mechanical,
+        "avg_delta_r": round(manual - mechanical, 10)
+        if isinstance(manual, float) and isinstance(mechanical, float)
+        else MISSING,
+        "status": "inconclusive" if len(pairs) < minimum else "ok",
+    }
+
+
+def weekly_report(
+    session: Session, settings: Settings, now: datetime, start: datetime, horizon_h: int
+) -> dict[str, Any]:
+    minimum = max(1, settings.calib_min_sample)
+    end = start + timedelta(weeks=1)
+    horizon = timedelta(hours=horizon_h)
+    correction = aliased(VerdictRow)
+    # Uma correção pode ter sido criada fora da semana consultada.
+    replaced = select(correction.verdict_id).where(correction.supersedes == VerdictRow.verdict_id)
+    rows = session.execute(
+        select(VerdictRow, DossierRow.payload_json)
+        .join(DossierRow, DossierRow.dossier_id == VerdictRow.dossier_id)
+        .where(
+            VerdictRow.created_at >= start,
+            VerdictRow.created_at < end,
+            VerdictRow.created_at <= now,
+            ~replaced.exists(),
+        )
+        .order_by(VerdictRow.created_at, VerdictRow.verdict_id)
+    ).all()
+
+    def price_source(payload: dict[str, Any]) -> str:
+        return str(
+            payload.get("price_source")
+            or payload.get("instrument", {}).get("price_source")
+            or settings.price_source_primary
+        )
+
+    feeds = {}
+    for source in {price_source(payload) for _, payload in rows}:
+        bars = load_closed_bars(
+            session,
+            settings.symbol_canonical,
+            Timeframe.M15,
+            min(now, rows[-1][0].created_at + horizon),
+            since=first_m15_open(rows[0][0].created_at),
+            source=source,
+        )
+        feeds[source] = (bars, [b.open_time_utc for b in bars], [b.close_time_utc for b in bars])
+    counts = Counter(row.action for row, _ in rows)
+    versions = {row.gate_version for row, _ in rows}
+    warnings = []
+    if len(versions) > 1:
+        warnings.append("multiple gate versions")
+    version = next(iter(versions)) if len(versions) == 1 else "mixed"
+    if not versions:
+        version = load_gate_config(settings.gate_config).version
+    entries: list[Outcome] = []
+    passes: list[Outcome] = []
+    buckets: dict[str, list[Outcome]] = {name: [] for name, _ in BUCKETS}
+    labels: dict[str, list[Outcome]] = {"T1": [], "T2": []}
+    states: dict[str, list[Outcome]] = {}
+    pass_states: dict[str, list[Outcome]] = {}
+    volumes: dict[str, list[Outcome]] = {k: [] for k in ("low", "normal", "high")}
+    volatilities: dict[str, list[Outcome]] = {k: [] for k in ("compressed", "normal", "expanding")}
+    evaluated: list[tuple[VerdictRow, Outcome]] = []
+    liquidity: dict[str, list[Outcome]] = {
+        k: [] for k in ("asia", "london", "ny_overlap", "ny_late", "market_closed")
+    }
+    alignment: dict[str, list[Outcome]] = {
+        k: [] for k in ("aligned_d1_h4", "d1_aligned_h4_against", "d1_against", "unknown")
+    }
+    pending = unavailable = outside = 0
+    for row, payload in rows:
+        cutoff = row.created_at + horizon
+        if cutoff > now:
+            pending += 1
+            continue
+        # A vela que já estava em formação pode conter extremos anteriores à decisão.
+        bars, opens, closes = feeds[price_source(payload)]
+        first = bisect_left(opens, first_m15_open(row.created_at))
+        last = bisect_right(closes, cutoff)
+        outcome = label_outcome(row, payload, bars[first:last], cutoff)
+        if outcome is None:
+            unavailable += 1
+            continue
+        f = payload["fimathe"]
+        state = f.get("state", MISSING)
+        if row.action != "enter":
+            passes.append(outcome)
+            pass_states.setdefault(state, []).append(outcome)
+            continue
+        entries.append(outcome)
+        evaluated.append((row, outcome))
+        session_block = payload.get("session")
+        session_name = session_block.get("liquidity_session") if isinstance(session_block, dict) else None
+        if session_name in liquidity:
+            liquidity[session_name].append(outcome)
+        alignment[_alignment(payload, row.side or f.get("side_resolved"))].append(outcome)
+        for key, groups in (("volume", volumes), ("volatility", volatilities)):
+            regime = payload.get(key, {}).get(f"{key}_regime")
+            if regime in groups:
+                groups[regime].append(outcome)
+        states.setdefault(state, []).append(outcome)
+        labels.setdefault(outcome.target_label, []).append(outcome)
+        p = row.answers_json.get("action", {}).get("p")
+        for name, low in reversed(BUCKETS):
+            if isinstance(p, int | float) and low <= p <= 1:
+                buckets[name].append(outcome)
+                break
+        else:
+            outside += 1
+
+    by_probability = [{"bucket": k, **_stats(v, minimum)} for k, v in buckets.items()]
+    by_state = {k: _stats(v, minimum) for k, v in states.items()}
+    by_label = {k: _stats(v, minimum) for k, v in labels.items()}
+    total = _stats(entries, minimum)
+    hypothetical = _stats(passes, minimum)
+    if any(group["n"] < minimum for group in by_probability):
+        monotonic = {"higher_buckets_win_more": "inconclusive", "note": f"n<{minimum} per bucket"}
+        warnings.append("sample too small for any conclusion")
+    else:
+        rates = [group["green_rate"] for group in by_probability]
+        monotonic = {"higher_buckets_win_more": rates[0] < rates[1] < rates[2], "note": "strict increase"}
+    if pending:
+        warnings.append(f"{pending} pending horizons")
+    if unavailable:
+        warnings.append(f"{unavailable} missing bars or invalid levels")
+    if outside:
+        warnings.append(f"{outside} entries outside probability buckets")
+    opportunities = len(entries) + len(passes)
+    report: dict[str, Any] = {
+        "manual_vs_mechanical": {
+            **_paired(evaluated, minimum),
+            "by_target_label": {
+                label: _paired([(r, o) for r, o in evaluated if o.target_label == label], minimum)
+                for label in ("T1", "T2")
+            },
+        },
+        "enter_by_liquidity_session": {k: _stats(v, minimum) for k, v in liquidity.items()},
+        "enter_by_htf_alignment": {k: _stats(v, minimum) for k, v in alignment.items()},
+        "opportunity_summary": {
+            "n_opportunities": opportunities,
+            "n_enter": len(entries),
+            "n_pass_or_wait": len(passes),
+            "avg_r_per_opportunity": round(sum(o.r_multiple for o in entries) / opportunities, 10)
+            if opportunities
+            else MISSING,
+            "status": "inconclusive" if opportunities < minimum else "ok",
+        },
+        "week": start.strftime("%G-W%V"),
+        "horizon_h": horizon_h,
+        "gate_version": version,
+        "totals": {"verdicts": len(rows), **{a: counts[a] for a in ("enter", "wait_retest", "pass")}},
+        "excluded": {"pending": pending, "unavailable": unavailable},
+        "enter_all": total,
+        "enter_by_probability": by_probability,
+        "enter_by_volume_regime": {k: _stats(v, minimum) for k, v in volumes.items()},
+        "enter_by_volatility_regime": {k: _stats(v, minimum) for k, v in volatilities.items()},
+        "enter_by_state": by_state,
+        "enter_by_target_label": by_label,
+        "passes": {
+            **hypothetical,
+            "would_be_green_after_horizon": hypothetical["green"],
+            "rate": hypothetical["green_rate"],
+            "definition": "pass + wait_retest at trigger close or ZN outer edge, dossier stop and targets",
+            "by_state": {k: _stats(v, minimum) for k, v in pass_states.items()},
+        },
+        "expectancy_r": {
+            "enter_all": total["avg_r"],
+            "by_target_label": {k: v["avg_r"] for k, v in by_label.items()},
+            "by_state": {k: v["avg_r"] for k, v in by_state.items()},
+        },
+        "monotonic_check": monotonic,
+        "warnings": warnings,
+    }
+    report["missing"] = sorted(missing_paths(report))
+    return report
+
+
+def weekly_markdown(report: dict[str, Any]) -> str:
+    totals = report["totals"]
+    lines = [
+        f"# Calibração {report['week']} · {report['horizon_h']} h · {report['gate_version']}",
+        "",
+        f"{totals['verdicts']} vereditos · enter {totals['enter']} · wait_retest {totals['wait_retest']} "
+        f"· pass {totals['pass']}",
+        "",
+        "| Grupo | n | Green T1 | Taxa T1 | Taxa T2 | Média R | Status |",
+        "|---|---:|---:|---:|---:|---:|---|",
+    ]
+
+    def add(name: str, group: dict[str, Any]) -> None:
+        lines.append(
+            f"| {name} | {group['n']} | {group['green']} | {group['green_rate']} | "
+            f"{group['green_t2_rate']} | {group['avg_r']} | {group['status']} |"
+        )
+
+    add("enter", report["enter_all"])
+    for group in report["enter_by_probability"]:
+        add(group["bucket"], group)
+    for key in ("enter_by_target_label", "enter_by_state"):
+        for name, group in report[key].items():
+            add(name, group)
+    for key, title in (("enter_by_volume_regime", "Volume"), ("enter_by_volatility_regime", "Volatilidade")):
+        for name, group in report[key].items():
+            add(f"{title} - {name}", group)
+    add("pass + wait_retest (hipotético)", report["passes"])
+    for name, group in report["passes"]["by_state"].items():
+        add(f"Hipotético · {name}", group)
+    for key in ("enter_by_liquidity_session", "enter_by_htf_alignment"):
+        for name, group in report[key].items():
+            add(name, group)
+    opp = report["opportunity_summary"]
+    lines.extend(
+        [
+            "",
+            f"{opp['n_opportunities']} oportunidades · pass/wait = 0R · "
+            f"média {opp['avg_r_per_opportunity']}R ({opp['status']})",
+            "",
+        ]
+    )
+    paired = report["manual_vs_mechanical"]
+    for name, item in {"Total": paired, **paired["by_target_label"]}.items():
+        lines.append(
+            f"- {name} · {item['n_paired']}/{item['n_executed']} pares · "
+            f"manual {item['avg_manual_r']}R · mecânico {item['avg_mechanical_r_paired']}R · "
+            f"diferença {item['avg_delta_r']}R ({item['status']})"
+        )
+    check = report["monotonic_check"]
+    lines.extend(
+        ["", f"Taxas crescentes por faixa — {check['higher_buckets_win_more']} ({check['note']})", ""]
+    )
+    lines.extend(f"- {warning}" for warning in report["warnings"])
+    return "\n".join(lines) + "\n"

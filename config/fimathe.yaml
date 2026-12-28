@@ -1,0 +1,135 @@
+rules_version: fimathe.v2
+
+zn_side_mode:
+  value: zn_on_breakout_side
+  source: Vision (2026-12-10), brief 0.3.1
+  status: confirmado_pelo_usuario
+entry_trigger:
+  value: close_beyond_zn_outer_edge
+  source: Vision (2026-12-10), brief 0.3
+  status: confirmado_pelo_usuario
+entry_trigger_alt:
+  value: close_beyond_cr_edge
+  enabled: false
+  source: Geometria anterior, brief 6.2.1 e fimathe-engine §4.1
+  status: decisao_de_projeto
+cr_tf:
+  value: M15
+  source: Vision (2026-12-10), brief 0.3
+  status: confirmado_pelo_usuario
+min_rr:
+  value: missing
+  source: Vision (2026-12-10), brief 6.2.2
+  status: removido_confirmado_pelo_usuario
+cr_mode:
+  value: manual
+  source: Vision (2026-12-26), Fase 0 (marcação manual top-down)
+  status: confirmado_pelo_usuario
+manual_cr_lookback_hours:
+  value: 24
+  source: Janela de gatilho para CR manual sem plano ou início explícito
+  status: decisao_de_projeto
+cr_price_basis:
+  value: {manual: manual, opening_channel: wick}
+  source: Marcelo Ferreira (pavio ou corpo), padrão no brief 6.2.1
+  status: decisao_de_projeto
+cr_candles:
+  value: 4
+  source: Marcelo Ferreira (Canal de Abertura), brief 6.2.1
+  status: confirmado
+cr_start:
+  value: missing
+  source: Horário escolhido pelo trader, brief 6.2.4
+  status: lacuna
+zn_size:
+  value: 1.0
+  source: Multiplicador do CR, Marcelo Ferreira e fimathe-engine, brief 6.2.1
+  status: confirmado
+stop_rule:
+  value: beyond_cr_far_edge
+  source: Vision (2026-12-26), Fase 0
+  status: confirmado_pelo_usuario
+stop_buffer:
+  value: 1.0
+  source: Vision (2026-12-26), Fase 0 (1x spread congelado no gatilho)
+  status: confirmado_pelo_usuario
+buffer_fallback:
+  value: 0.01
+  source: Fallback em USD quando o spread está ausente
+  status: decisao_de_projeto
+targets_origin:
+  value: zn_outer_edge
+  source: Vision (2026-12-26), Fase 0
+  status: confirmado_pelo_usuario
+targets:
+  value: [1, 2]
+  source: Takes de um e dois níveis, Marcelo Ferreira, brief 6.2.1
+  status: confirmado
+preferred_target:
+  value: T1
+  source: Vision (2026-12-26), Fase 0 (busca T1 mantendo T1 e T2 marcados)
+  status: confirmado_pelo_usuario
+take_offset:
+  value: 0.0
+  source: "Vision encurta alvo (deixar pro santo); distância exata em USD pendente"
+  status: lacuna
+slices:
+  value: [25, 50, 75]
+  source: Indicador MQL5 de Thiago Pereira Pinho, 50% em Marcelo Ferreira
+  status: confirmado
+slice_50_filter:
+  value: informational
+  source: Marcelo Ferreira (linha de 50%), aplicação no brief 6.2.1
+  status: lacuna
+slicing_mode:
+  value: 'off'
+  source: Vision (2026-12-26), Fase 0 (fatiamento manual top-down)
+  status: confirmado_pelo_usuario
+slicing_threshold_usd:
+  value: missing
+  source: Limiar em USD por validar com o Vision, brief 0.3.3
+  status: lacuna
+late_threshold_pct:
+  value: 50
+  source: Vision (2026-12-26), Fase 0
+  status: confirmado_pelo_usuario
+late_flag_atr:
+  value: 1.0
+  source: Métrica auxiliar, brief 6.2.1
+  status: decisao_de_projeto
+cr_size_soft_bounds:
+  value: [0.6, 4.0]
+  source: Faixa em ATR M15, brief 6.2.1
+  status: decisao_de_projeto
+invalidate_on_back_inside_zn:
+  value: false
+  source: Vision (2026-12-26), Fase 0 (aguarda se fechar de volta na ZN)
+  status: confirmado_pelo_usuario
+reversal_after_stop:
+  value: missing
+  source: Marcelo Ferreira e fimathe-engine, regra pendente para v2
+  status: lacuna
+pcm:
+  value: 'off'
+  source: Marcelo Ferreira e fimathe-engine, vela de início pendente para v2
+  status: lacuna
+spread_warn_pct:
+  value: 15
+  source: brief 6.2.5
+  status: decisao_de_projeto
+touch_tolerance_atr:
+  value: 0.15
+  source: brief 6.2.5
+  status: decisao_de_projeto
+touch_lookback_days:
+  value: 5
+  source: Exemplo do brief 6.2
+  status: decisao_de_projeto
+point:
+  value: 0.01
+  source: XMGlobal-MT5 10 GOLD demo (2026-12-26), Fase 0
+  status: confirmado
+digits:
+  value: 2
+  source: XMGlobal-MT5 10 GOLD demo (2026-12-26), Fase 0
+  status: confirmado

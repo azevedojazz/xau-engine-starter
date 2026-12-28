@@ -1,0 +1,156 @@
+cases:
+  - name: '7: Vision buy geometry and R:R'
+    side: buy
+    inputs: {atr_m15: 7.9, h1_trend_state: up, reference_entry: 4079.8}
+    expected:
+      cr.cr_size: 8
+      cr.checks.package_size: 16
+      cr.checks.stop_distance_from_zn_outer_atr_m15: 2.06
+      cr.checks.h1_alignment: aligned
+      slice_50: 4066
+      slices: [{pct: 25, price: 4064}, {pct: 50, price: 4066}, {pct: 75, price: 4068}]
+      zn: {zn_side: above_cr, zn_low: 4070, zn_high: 4078, zn_size: 8, zn_50: 4074, zn_outer_edge: 4078, zn_inner_edge: 4070}
+      trigger_level: {price: 4078, rule: zn_outer_edge}
+      box: {low: 4062, high: 4078, size: 16, box_50: 4070}
+      expansions: [{n: 1, direction: up, from: 4078, to: 4086, size: 8}, {n: 2, direction: up, from: 4086, to: 4094, size: 8}]
+      stop_suggestion.price: 4061.7
+      stop_suggestion.distance_from_zn_outer_edge: 16.3
+      stop_suggestion.levels_from_zn_outer_edge: 2.04
+      targets.0: {label: T1, levels: 1, price: 4086, distance_from_zn_outer_edge: 8, distance_from_ref: 6.2, rr_from_zn_outer_edge: 0.49, rr_from_ref: 0.34}
+      targets.1: {label: T2, levels: 2, price: 4094, distance_from_zn_outer_edge: 16, distance_from_ref: 14.2, rr_from_zn_outer_edge: 0.98, rr_from_ref: 0.78}
+  - name: '7: Vision sell mirror'
+    side: sell
+    inputs: {atr_m15: 7.9, h1_trend_state: up, reference_entry: 4052.2}
+    expected:
+      cr.cr_size: 8
+      cr.checks.h1_alignment: against
+      zn: {zn_side: below_cr, zn_low: 4054, zn_high: 4062, zn_size: 8, zn_50: 4058, zn_outer_edge: 4054, zn_inner_edge: 4062}
+      box: {low: 4054, high: 4070, size: 16, box_50: 4062}
+      trigger_level: {price: 4054, rule: zn_outer_edge}
+      stop_suggestion.price: 4070.3
+      stop_suggestion.distance_from_zn_outer_edge: 16.3
+      targets.0: {label: T1, levels: 1, price: 4046, distance_from_zn_outer_edge: 8, distance_from_ref: 6.2, rr_from_zn_outer_edge: 0.49, rr_from_ref: 0.34}
+      targets.1.price: 4038
+  - name: '8: reversed CR'
+    cr: {cr_low: 4070, cr_high: 4062}
+    expected: {state: no_cr, cr.checks.high_gt_low: false, trigger.occurred: false}
+  - name: '8: equal CR after price normalization'
+    cr: {cr_low: 4070.0001, cr_high: 4070.004}
+    expected: {state: no_cr, cr.cr_size: missing}
+  - name: '8: missing CR edge'
+    cr: {cr_low: missing}
+    expected: {state: no_cr, cr.cr_size: missing}
+  - name: '8: NaN CR edge'
+    cr: {cr_high: .nan}
+    expected: {state: no_cr, cr.checks.high_gt_low: false}
+  - name: '18: alternative buy uses the CR edge and the opposite ZN'
+    side: buy
+    params: {zn_side_mode: opposite_to_breakout, entry_trigger: close_beyond_cr_edge}
+    bars: [[4068, 4072, 4067, 4072]]
+    expected:
+      geometry_mode: opposite_to_breakout
+      entry_trigger_mode: close_beyond_cr_edge
+      param_status.zn_side_mode: decisao_de_projeto
+      param_status.entry_trigger_alt: decisao_de_projeto
+      state: buy_triggered
+      zn.zn_low: 4054
+      zn.zn_high: 4062
+      trigger.rule: m15_close_beyond_cr_edge
+      trigger_level: {price: 4070, rule: cr_edge}
+      last_close_vs_zn: above_cr_high_zn_below
+      stop_suggestion.price: 4053.7
+      targets.0.price: 4078
+      targets.1.price: 4086
+  - name: '18: alternative sell mirrors buy'
+    side: sell
+    params: {zn_side_mode: opposite_to_breakout, entry_trigger: close_beyond_cr_edge}
+    bars: [[4064, 4065, 4060, 4060]]
+    expected:
+      state: sell_triggered
+      zn.zn_high: 4078
+      zn.zn_low: 4070
+      trigger_level: {price: 4062, rule: cr_edge}
+      stop_suggestion.price: 4078.3
+      targets.0.price: 4054
+      last_close_vs_zn: below_cr_low_zn_above
+  - name: '18: alternative buy returns inside after trigger'
+    side: buy
+    params: {zn_side_mode: opposite_to_breakout, entry_trigger: close_beyond_cr_edge}
+    bars: [[4068, 4072, 4067, 4072], [4072, 4072, 4068, 4069]]
+    expected: {state: buy_triggered}
+    warnings: [returned_inside_zn_after_trigger]
+  - name: '18: alternative sell returns inside after trigger'
+    side: sell
+    params: {zn_side_mode: opposite_to_breakout, entry_trigger: close_beyond_cr_edge}
+    bars: [[4064, 4065, 4060, 4060], [4060, 4064, 4060, 4063]]
+    expected: {state: sell_triggered}
+    warnings: [returned_inside_zn_after_trigger]
+  - name: '18: close exactly on the alternative entry edge is inside the CR'
+    side: sell
+    params: {zn_side_mode: opposite_to_breakout, entry_trigger: close_beyond_cr_edge}
+    bars: [[4064, 4065, 4060, 4062]]
+    expected: {state: waiting, last_close_vs_zn: inside_cr_below_50, events: [wick_beyond_cr_edge]}
+  - name: '18: alternative close on far edge is inside the ZN'
+    side: buy
+    params: {zn_side_mode: opposite_to_breakout, entry_trigger: close_beyond_cr_edge}
+    bars: [[4054, 4054, 4054, 4054]]
+    expected: {state: waiting, last_close_vs_zn: inside_zn}
+  - name: '18: alternative close beyond the protective side of the box'
+    side: sell
+    params: {zn_side_mode: opposite_to_breakout, entry_trigger: close_beyond_cr_edge}
+    bars: [[4078, 4079, 4078, 4079]]
+    expected: {state: waiting, last_close_vs_zn: beyond_zn_far_edge}
+  - name: '19: fatiar buy at the breakout half'
+    side: buy
+    params: {slicing_threshold_usd: 7}
+    expected:
+      cr.cr_low: 4066
+      cr.cr_high: 4070
+      cr.cr_size: 4
+      slicing: {applied: true, rule: breakout_half, reason: buy breakout half}
+      param_status.slicing_threshold_usd: lacuna
+      trigger_level.price: 4074
+  - name: '19: fatiar sell at the mirrored breakout half'
+    side: sell
+    params: {slicing_threshold_usd: 7}
+    expected:
+      cr.cr_low: 4062
+      cr.cr_high: 4066
+      cr.cr_size: 4
+      slicing.applied: true
+      trigger_level.price: 4058
+  - name: '19: threshold must be strictly exceeded'
+    side: buy
+    params: {slicing_mode: breakout_half, slicing_threshold_usd: 8}
+    expected:
+      cr.cr_size: 8
+      slicing.applied: false
+      trigger_level.price: 4078
+  - name: '19: a single tick cannot produce two positive-width slices'
+    side: buy
+    params: {slicing_threshold_usd: 0}
+    cr: {cr_low: 4062, cr_high: 4062.01}
+    inputs: {spread: 0}
+    expected:
+      cr.cr_size: 0.01
+      slicing: {applied: false, rule: 'off', reason: cr_size cannot be split on the price grid}
+  - name: '19: directional half requires a resolved side'
+    params: {slicing_threshold_usd: 1}
+    bars: [[4066, 4066, 4066, 4066]]
+    expected: {side_resolved: missing, slicing.reason: side unresolved}
+  - name: '19: invalid CR has no half even with slicing configured'
+    params: {slicing_threshold_usd: 1}
+    cr: {cr_low: missing}
+    expected: {state: no_cr, slicing.reason: cr unavailable}
+  - name: Configurable ZN size and target multipliers have project provenance
+    side: buy
+    params: {zn_size: 1.5, targets: [0.5, 3], slices: [10, 50, 90]}
+    expected:
+      zn.zn_size: 12
+      cr.checks.package_size: 20
+      param_status.zn_size: decisao_de_projeto
+      param_status.targets: decisao_de_projeto
+      param_status.slices: decisao_de_projeto
+      slices.0.price: 4062.8
+      targets.0.price: 4086
+      targets.1.price: 4106

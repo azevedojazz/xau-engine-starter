@@ -1,0 +1,49 @@
+# Render Blueprint — XAU Engine (Free Tier, Docker + PostgreSQL externo gratuito).
+# Guia completo: docs/deploy-free.md
+services:
+  - type: web
+    name: xau-engine
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # "/" retorna 404 e "/v1/health" exige X-API-Key; "/ui" responde 200 sem autenticar nem expor dados.
+    healthCheckPath: /ui
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: "prod"
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"
+      - key: API_HOST
+        value: "0.0.0.0"
+      - key: AUTO_MIGRATE
+        value: "true"
+      - key: SCHEDULER_ENABLED
+        value: "false"
+      - key: LAZY_SYNC_ENABLED
+        value: "true"
+      - key: OANDA_ENV
+        value: "practice"
+      - key: BROKER_SERVER
+        value: "XMGlobal-MT5 10"
+      - key: ACCOUNT_TYPE
+        value: "demo"
+      # Secrets: preenchidos manualmente no painel da Render (nunca versionar valores aqui).
+      - key: DATABASE_URL
+        sync: false
+      # Protege apenas /ui. Sem senha, o painel permanece público.
+      - key: UI_ACCESS_PASSWORD
+        sync: false
+      - key: UI_SESSION_SECRET
+        sync: false
+      - key: XAU_VERDICTS_KEY
+        sync: false
+      - key: XAU_INGEST_KEY
+        sync: false
+      - key: XAU_ADMIN_KEY
+        sync: false
+      - key: OANDA_API_TOKEN
+        sync: false
+      - key: OANDA_ACCOUNT_ID
+        sync: false

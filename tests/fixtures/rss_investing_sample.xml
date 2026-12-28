@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Investing.com Sample</title>
+    <link>https://www.investing.com/</link>
+    <item>
+      <title>Gold holds gains as US yields ease</title>
+      <link>https://www.investing.com/news/gold-dup</link>
+      <pubDate>Wed, 10 Dec 2026 20:15:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Fed officials signal patience on inflation</title>
+      <link>https://www.investing.com/news/fed-1</link>
+      <pubDate>Wed, 10 Dec 2026 18:30:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Undated flash headline about gold</title>
+      <link>https://www.investing.com/news/undated</link>
+    </item>
+  </channel>
+</rss>

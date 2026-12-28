@@ -1,0 +1,123 @@
+"""Rotulador de barras M15 fechadas, já recortadas pelo horizonte do veredito."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from xau.calc.types import MISSING, Bar, Missing, Timeframe
+from xau.models import VerdictRow
+from xau.timeutil import market_open_seconds_between
+
+
+@dataclass(frozen=True, slots=True)
+class Outcome:
+    target_label: str
+    hit_t1_first: bool
+    hit_t2_first: bool | Missing
+    hit_stop_first: bool
+    mfe_atr: float | Missing
+    mae_atr: float | Missing
+    r_multiple: float
+
+    @property
+    def green(self) -> bool:
+        return self.hit_t1_first
+
+    @property
+    def green_t2(self) -> bool | Missing:
+        return self.hit_t2_first
+
+
+def _price(value: object) -> float | None:
+    return float(value) if isinstance(value, int | float) and value > 0 else None
+
+
+def _field(block: object, name: str) -> float | None:
+    return _price(block.get(name)) if isinstance(block, dict) else None
+
+
+def first_m15_open(start: datetime) -> datetime:
+    """A primeira vela elegível não pode incluir preços anteriores à decisão."""
+    floor = start.replace(minute=start.minute // 15 * 15, second=0, microsecond=0)
+    return floor if start == floor else floor + Timeframe.M15.delta
+
+
+def label_outcome(
+    row: VerdictRow, dossier: dict[str, Any], bars: Sequence[Bar], cutoff: datetime | None = None
+) -> Outcome | None:
+    """T1 e T2 competem separadamente com o stop. R segue apenas o alvo escolhido."""
+    f = dossier.get("fimathe")
+    if not isinstance(f, dict) or not isinstance(f.get("targets"), list):
+        return None
+    side = row.side or f.get("side_resolved")
+    if not bars or side not in ("buy", "sell"):
+        return None
+    direction = 1 if side == "buy" else -1
+    targets = {t["label"]: _field(t, "price") for t in f["targets"]}
+    stop = _field(f.get("stop_suggestion"), "price")
+    edge = _field(f.get("zn"), "zn_outer_edge")
+    trigger = f.get("trigger", {})
+    close = None
+    if isinstance(trigger, dict) and trigger.get("occurred") is True:
+        close = _field(trigger.get("bar"), "c")
+    # Dossiês antigos podem ter preferred_target="missing" mesmo com ambos os alvos.
+    label = "T2" if f.get("preferred_target") == "T2" else "T1"
+    if row.action == "enter":
+        entry = _price(row.entry) or _field(f.get("reference_entry"), "price") or close or edge
+        stop = _price(row.stop) or stop
+        if row.target_label in ("T1", "T2", "other"):
+            label = row.target_label
+        if row.target is not None:
+            targets[label] = _price(row.target)
+    else:
+        entry = close or edge
+    t1, t2, target = targets.get("T1"), targets.get("T2"), targets.get(label)
+    if entry is None or stop is None or t1 is None or target is None:
+        return None
+    risk = direction * (entry - stop)
+    if risk <= 0 or direction * (target - entry) <= 0:
+        return None
+
+    hit1 = stopped = False
+    hit2: bool | Missing = MISSING if t2 is None else False
+    exit_price: float | None = None
+    mfe = mae = 0.0
+    expected = first_m15_open(row.created_at) if row.created_at else bars[0].open_time_utc
+    resolved = False
+    for bar in bars:
+        if not resolved and market_open_seconds_between(expected, bar.open_time_utc, cap_s=0) > 0:
+            return None
+        expected = bar.close_time_utc
+        best, worst = (bar.h, bar.l) if direction == 1 else (bar.l, bar.h)
+        # Excursões sobre todo o horizonte, mesmo se a saída já foi determinada.
+        mfe = max(mfe, direction * (best - entry))
+        mae = max(mae, direction * (entry - worst))
+        if stopped:
+            continue
+        if direction * (worst - stop) <= 0:
+            stopped = resolved = True
+            if exit_price is None:
+                exit_price = stop
+            continue
+        if direction * (best - t1) >= 0:
+            hit1 = True
+        if t2 is not None and direction * (best - t2) >= 0:
+            hit2 = True
+        if exit_price is None and direction * (best - target) >= 0:
+            exit_price = target
+        resolved = hit1 and hit2 is not False and exit_price is not None
+    if not resolved and cutoff is not None and market_open_seconds_between(expected, cutoff) >= 15 * 60:
+        return None
+    if exit_price is None:
+        exit_price = bars[-1].c
+    atr = _field(dossier.get("volatility"), "atr14_m15")
+    return Outcome(
+        target_label=label,
+        hit_t1_first=hit1,
+        hit_t2_first=hit2,
+        hit_stop_first=stopped and not hit1 and hit2 is not True,
+        mfe_atr=round(mfe / atr, 10) if atr else MISSING,
+        mae_atr=round(mae / atr, 10) if atr else MISSING,
+        r_multiple=round(direction * (exit_price - entry) / risk, 10),
+    )

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>FXStreet Sample</title>
+    <link>https://www.fxstreet.com/</link>
+    <item>
+      <title>Gold holds gains as US yields ease</title>
+      <link>https://www.fxstreet.com/news/gold-holds-gains-1</link>
+      <pubDate>Wed, 10 Dec 2026 20:12:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Oil jumps on supply fears</title>
+      <link>https://www.fxstreet.com/news/oil-1</link>
+      <pubDate>Wed, 10 Dec 2026 19:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Market wrap without a date</title>
+      <link>https://www.fxstreet.com/news/no-date</link>
+    </item>
+  </channel>
+</rss>

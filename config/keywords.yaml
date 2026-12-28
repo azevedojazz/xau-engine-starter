@@ -1,0 +1,27 @@
+# Marcadores de notícia para filtro "gold" e tags (brief §6.4).
+# Matching: word boundaries (\b...\b). Glob * só estende a palavra
+# (geopolitic* → \bgeopolitic\w*). Frases multi-palavra: "federal reserve".
+version: keywords.v2
+keywords:
+  - { pattern: "gold", tag: gold }
+  - { pattern: "xau", tag: gold }
+  - { pattern: "xauusd", tag: gold }
+  - { pattern: "bullion", tag: gold }
+  - { pattern: "fed", tag: fed }
+  - { pattern: "federal reserve", tag: fed }
+  - { pattern: "fomc", tag: fed }
+  - { pattern: "cpi", tag: cpi }
+  - { pattern: "nfp", tag: nfp }
+  - { pattern: "payrolls", tag: nfp }
+  - { pattern: "yields", tag: yields }
+  - { pattern: "treasury", tag: yields }
+  - { pattern: "US dollar", tag: usd }
+  - { pattern: "U.S. dollar", tag: usd }
+  - { pattern: "USD", tag: usd }
+  - { pattern: "greenback", tag: usd }
+  - { pattern: "dxy", tag: usd }
+  - { pattern: "PCE", tag: inflation }
+  - { pattern: "inflation", tag: inflation }
+  - { pattern: "geopolitic*", tag: geopolitics }
+  - { pattern: "war", tag: geopolitics }
+  - { pattern: "tariff*", tag: geopolitics }

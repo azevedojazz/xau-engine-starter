@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XAU Engine · GOLD</title>
+  <link rel="icon" type="image/svg+xml" href="/ui/assets/favicon.svg">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="/ui/assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="/ui/assets/app.css">
+  <script defer src="/ui/assets/lightweight-charts.standalone.production.js"></script>
+  <script type="module" src="/ui/assets/gradient.js"></script>
+  <script type="module" src="/ui/assets/app.js"></script>
+</head>
+<body>
+  <canvas id="bgCanvas" aria-hidden="true"></canvas>
+  <header>
+    <div class="wrap line">
+      <h1><svg width="32" height="24" viewBox="0 0 32 24" aria-hidden="true">
+        <path fill="currentColor" d="M0 21 8 5h6L6 21zm10 0L20 1h6L16 21zm10 0 6-12 6 12z"/>
+      </svg>XAU Engine</h1>
+      <div class="line end">
+        <button id="theme">Tema claro</button>
+        <button id="access" aria-expanded="true" aria-controls="credentials">Chave da API</button>
+        <button id="logout" type="button" hidden>Sair</button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <noscript>Ative o JavaScript para consultar a API.</noscript>
+    <form id="credentials" class="panel controls" autocomplete="off">
+      <div><h2>Acesso à API</h2><small>Use <code>verdicts</code> para ver e atualizar resultados ou <code>read</code> para consulta.</small></div>
+      <label>Chave de acesso<input id="secret" type="password" autocomplete="off" required placeholder="Cole a chave"></label>
+      <label>Guardar em<select id="store"><option value="session">Esta sessão</option><option value="local">Este navegador</option></select></label>
+      <button class="primary">Conectar</button>
+      <button type="button" id="clear">Limpar chave</button>
+    </form>
+    <p id="error" class="error" role="alert"></p>
+    <section id="decision" data-tone="neutral" class="panel">
+      <div class="line toolbar">
+        <span class="badge" id="source">Fonte —</span><span class="badge" id="session">Sessão —</span>
+        <span class="badge muted">Observacional</span>
+        <small id="statusBanner" role="status"></small>
+        <div class="line end refresh">
+          <label>Auto <select id="interval"><option value="off">Off</option><option value="30" selected>30 s</option><option value="close">Fechamento M15</option></select></label>
+          <button id="refresh" disabled>Atualizar</button>
+        </div>
+      </div>
+      <div class="line signal">
+        <div role="status"><h2 id="signal">Sem conexão</h2><small id="reason"></small></div>
+        <div class="end price"><strong id="close">—</strong><small id="barTime">Fechamento M15 · — BRT</small></div>
+      </div>
+    </section>
+    <section id="decisionContext" class="panel">
+      <div class="line"><h2>Contexto de decisão</h2><span id="opSummary" class="badge muted"></span><span id="frozen" class="badge gold" hidden>Dossiê congelado · atualização suspensa</span>
+        <button type="button" id="contextDetailsToggle" class="link-chip mobile-only end" aria-expanded="false" aria-controls="contextGrid">Detalhes ▾</button>
+      </div>
+      <ol id="opPipeline" class="op-pipeline" aria-label="Pipeline operacional">
+        <li>1. Macro D1/H4<strong id="opMacro"></strong><small id="opMacroNote"></small></li>
+        <li>2. Sessão &amp; Pausa NY<strong id="opSession"></strong><small id="opSessionNote"></small></li>
+        <li>3. Gatilho &amp; Atraso<strong id="opTrigger"></strong><small id="opTriggerNote"></small></li>
+        <li>4. Alvo T2 &amp; Custo<strong id="opTarget"></strong><small id="opCost"></small></li>
+        <li>5. Gestão &amp; Diário<strong id="opJournal"></strong><small id="opJournalNote"></small></li>
+      </ol>
+      <small>Sem saída automática em clímax/ZN · encerrar antes das 17:00 NY.</small>
+      <div class="context-grid" id="contextGrid">
+        <div><h3>Macro · EMA50/200</h3>
+          <small class="hint">D1 a favor · H4 não contra</small>
+          <div id="macro"></div></div>
+        <div><h3>Atraso · Expansão 1</h3>
+          <small class="hint" id="delayHint">Limite ≤ 50%</small>
+          <svg id="delayMeter" viewBox="0 0 200 42" aria-hidden="true"></svg>
+          <div id="delay"></div>
+        </div>
+        <div><h3>Sessão e pausa NY</h3>
+          <small class="hint">Fora de NY Late · pausa &gt; 1h</small>
+          <dl id="nySession"></dl>
+          <small id="pauseLine"><b id="pause"></b></small>
+        </div>
+        <div><h3>Execução e custos</h3>
+          <div id="costHighlights" class="cost-highlights"></div>
+          <dl id="costSpread"></dl>
+          <button type="button" id="quoteToggle" class="link-chip" aria-expanded="false" aria-controls="costs">Detalhes da cotação ▾</button>
+          <dl id="costs" hidden></dl>
+          <small title="Sem comissão, slippage ou swap">Só spread · 0,01 lote = US$ 1/US$ 1 (XM GOLD)</small>
+        </div>
+      </div>
+    </section>
+    <section class="panel chart-card" id="chartCard">
+      <div class="line">
+        <div class="line"><h2>XAU/USD <span>· Ouro</span></h2><span class="badge muted" id="chartSync" role="status" hidden>Atualizando…</span><span id="channelBadge" class="badge muted" hidden></span></div>
+        <div class="line end chart-actions">
+          <div class="line segments" id="timeframes" role="group" aria-label="Período das velas">
+            <button aria-pressed="true">M15</button><button aria-pressed="false">H1</button>
+            <button aria-pressed="false">H4</button><button aria-pressed="false">D1</button>
+          </div>
+          <button id="resetZoom" type="button" disabled title="Voltar aos últimos candles">Recentrar</button>
+          <button id="expandChart" aria-pressed="false" aria-controls="chartCard">Expandir</button>
+        </div>
+      </div>
+      <div class="line" id="ohlc"></div>
+      <div class="plot" id="plot">
+        <div id="chart" aria-label="Candles de GOLD em horário de Brasília"></div>
+        <span id="volumeLabel" hidden>RVOL · 20</span>
+        <span id="adxLabel" hidden>Força · ADX</span>
+        <div id="emptyChart">Conecte a API para ver as velas fechadas.</div>
+      </div>
+      <div class="line legend" id="levels" role="group" aria-label="Níveis do dossiê M15"></div>
+      <div class="line channel">
+        <strong>Canal M15</strong><span id="plan">—</span>
+        <div class="line end channel-actions">
+          <button type="button" id="edit" aria-expanded="false" aria-controls="manual">Ajustar canal</button>
+          <button type="button" id="closePlan" class="ghost-danger" hidden>Fechar plano</button>
+        </div>
+      </div>
+      <div id="channelTips" class="channel-tips" role="status"></div>
+      <form id="manual" class="controls" hidden>
+        <label>CR inferior<input type="number" step="any" min="0.01" name="cr_low" required></label>
+        <label>CR superior<input type="number" step="any" min="0.01" name="cr_high" required></label>
+        <label>Lado<select name="side"><option>buy</option><option>sell</option></select></label>
+        <label>Desde (BRT, opcional)<input type="datetime-local" name="cr_since"></label>
+        <button class="primary">Consultar</button><button id="auto" type="button">Usar plano ativo</button>
+        <button type="button" id="savePlan" hidden>Salvar plano ativo</button>
+        <div id="manualPreview" class="manual-preview" role="status" hidden></div>
+      </form>
+      <div id="planConfirm" class="line" hidden>
+        <strong id="planWarning" class="gold"></strong>
+        <label id="closeControls" hidden>Motivo <select id="closeReason"><option>manual</option><option>tp1</option><option>tp2</option><option>stop</option><option>new_week</option></select></label>
+        <button type="button" id="confirmPlan" class="primary">Confirmar</button>
+        <button type="button" id="cancelPlan">Cancelar</button>
+      </div>
+      <p id="planStatus" role="status"></p>
+      <p class="error" id="dossierError" role="alert"></p>
+    </section>
+
+    <div class="cards">
+      <section class="panel">
+        <h2>Volume · RVOL</h2>
+        <div class="line"><strong id="rvol">—</strong><span class="badge" id="volumeRegime"></span></div>
+        <svg id="volumeMeter" viewBox="0 0 200 22" aria-hidden="true"></svg>
+        <small class="scale"><span>Fraco</span><span>Média 1,0x</span><span>Forte</span></small>
+      </section>
+      <section class="panel">
+        <h2>Volatilidade · ATR</h2>
+        <div class="line">
+          <strong id="atr">—</strong><span class="badge" id="volatility"></span>
+          <svg id="spark" viewBox="0 0 96 28" role="img" aria-label="Histórico de ATR relativo M15"></svg>
+        </div>
+        <svg id="atrMeter" viewBox="0 0 200 14" aria-hidden="true"></svg>
+        <small class="scale"><span>Comprimida</span><span>Normal</span><span>Expandindo</span></small>
+      </section>
+      <section class="panel">
+        <h2>Direção e força · ADX</h2>
+        <div class="line"><strong id="adx">—</strong><span class="badge" id="strength"></span></div>
+        <svg id="diMeter" viewBox="0 0 200 6" aria-hidden="true"></svg>
+        <div class="line direction">
+          <b class="positive" id="plusDi"></b>
+          <b class="negative" id="minusDi"></b>
+        </div>
+        <small id="diBias"></small>
+      </section>
+      <section class="panel">
+        <h2>Impulso do candle · Corpo / ATR</h2>
+        <div class="line"><strong id="bodyRatio">—</strong><span class="badge" id="bodyRegime"></span></div>
+        <svg id="bodyMeter" viewBox="0 0 200 22" aria-hidden="true"></svg>
+        <small class="scale body-scale"><span>0%</span><span>Firme 60%</span><span>100%</span></small>
+      </section>
+      <section class="panel">
+        <h2>Notícias e calendário</h2>
+        <div class="line" id="risk" data-tone="neutral"><strong id="score">—</strong><span class="badge" id="riskLabel"></span></div>
+        <svg id="riskMeter" viewBox="0 0 200 10" aria-hidden="true"></svg>
+        <div id="event"></div><b id="countdown"></b>
+      </section>
+      <section class="panel">
+        <h2>Permanência</h2>
+        <strong id="management"></strong>
+        <svg id="ruler" viewBox="0 0 220 42" role="img"></svg>
+        <div class="line" id="reasons"></div>
+        <small id="distances"></small>
+      </section>
+    </div>
+
+    <details id="gate">
+      <summary>Gate · gate.fimathe.v2 e avisos</summary>
+      <h3 id="state">—</h3>
+      <dl class="metrics">
+        <div><dt>Fechos na ZN</dt><dd id="closes">—</dd></div>
+        <div><dt>Exp. 1 · extremo</dt><dd id="peak">—</dd></div>
+        <div><dt>Exp. 1 · atual</dt><dd id="current">—</dd></div>
+      </dl>
+      <div class="line"><strong>Condições</strong><small class="end" id="origin">Dossiê M15</small></div>
+      <ul id="checks"></ul>
+      <div id="warnings" aria-label="Avisos do dossiê" role="status"></div>
+      <dl class="metrics" id="trend"></dl>
+      <dl class="facts" id="context"></dl>
+    </details>
+    <details id="verdicts">
+      <summary>Vereditos</summary>
+      <div id="journal" hidden>
+        <div class="line"><h2>Registrar decisão</h2><button id="prepare">Preparar registro</button></div>
+        <form id="record" hidden>
+          <p id="snapshot"></p>
+          <label id="reviewWarning" class="gold" hidden><input type="checkbox" id="review"> O dossiê mudou ao congelar — revise os dados antes de registrar. Confirmo a revisão.</label>
+          <p id="passOnly" class="gold" hidden>Sem gatilho. O servidor exige action = pass.</p>
+          <div class="answers" id="answers"></div>
+          <div class="line">
+            <label id="sideChoice">Lado <select id="recordSide"><option value="">—</option><option>buy</option><option>sell</option></select></label>
+            <label>Alvo <select id="targetLabel" aria-describedby="targetHint"><option>missing</option><option>T1</option><option>T2</option></select></label>
+            <small id="targetHint">Alvo de referência: T2 (offset 0) · T1 mantido para comparação na calibração.</small>
+            <label><input type="checkbox" id="override"> Override com justificativa</label>
+          </div>
+          <label>Notas · justificativa, swap, slippage e observações
+            <textarea id="notes" maxlength="4000" rows="2"></textarea>
+          </label>
+          <p id="gatePreview" role="status"></p>
+          <div class="line"><button class="primary" id="submitRecord">Registrar veredito</button><button type="button" id="cancelRecord">Cancelar</button></div>
+        </form>
+      </div>
+      <p id="recordStatus" role="status"></p>
+      <div class="line">
+        <h2>Vereditos <span>· 7 dias</span></h2>
+        <label class="end">Ação <select id="filter"><option value="all">Todas</option><option>enter</option><option>wait_retest</option><option>pass</option></select></label>
+      </div>
+      <p class="error" id="verdictError" role="alert"></p>
+      <div class="scroll"><table>
+        <thead><tr><th>Veredito</th><th>Data · BRT</th><th>Lado</th><th>Ação</th><th>Prob.</th><th>Gate</th><th>Resultado (R)</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div>
+      <div id="detail" hidden>
+        <div class="line"><strong id="selected"></strong><button class="end" id="dismiss">Fechar detalhe</button></div>
+        <p id="summary"></p>
+        <details><summary>Respostas e dados do veredito</summary><pre id="json"></pre></details>
+        <form id="result" class="controls">
+          <label>Executado<select name="executed"><option value="">—</option><option value="true">Sim</option><option value="false">Não</option></select></label>
+          <label>Entrada real<input type="number" step="any" name="fill_price"></label>
+          <label>Saída real<input type="number" step="any" name="close_price"></label>
+          <label>Fechamento (BRT)<input type="datetime-local" step="any" name="closed_at"></label>
+          <label>Resultado (R)<input type="number" step="any" name="manual_result_r"></label>
+          <button class="primary">Salvar resultado</button>
+        </form>
+        <p id="resultStatus" role="status"></p>
+      </div>
+    </details>
+    <details id="weekly">
+      <summary>Calibração semanal</summary>
+      <div class="line"><small id="week">—</small><button class="end" id="download" disabled>Baixar .md</button></div>
+      <div class="scroll"><table>
+        <thead><tr><th>Grupo</th><th>n</th><th>Taxa T1</th><th>Taxa T2</th><th>Média R</th><th>Amostra</th></tr></thead>
+        <tbody id="buckets"></tbody>
+      </table></div>
+      <div id="pairSummary"></div>
+      <small>pass + wait_retest · cenário hipotético</small>
+      <p id="reportError" class="error" role="alert"></p>
+    </details>
+    <details>
+      <summary>Agenda USD (48 h) e manchetes RSS (24 h)</summary>
+      <div class="feeds">
+        <h2>Agenda USD <span>· 48 h</span></h2>
+        <small>Alto impacto · BRT</small>
+        <ul class="feed" id="events"><li>—</li></ul>
+        <h2>Manchetes RSS <span>· 24 h</span></h2>
+        <ul id="news" class="feed"><li>—</li></ul>
+      </div>
+    </details>
+    <details id="sources">
+      <summary>Pipeline e saúde das fontes</summary>
+      <div class="line"><strong id="market"></strong><small id="updated"></small></div>
+      <ol class="panel flow" aria-label="Pipeline">
+        <li>Fonte de preço <small id="broker">—</small></li>
+        <li>Ingestão <small id="push">Barras e cotação</small></li>
+        <li>XAU Engine API <small id="engine">Sem conexão</small></li>
+        <li>Trader <small>Juiz · gate.fimathe.v2</small></li>
+        <li>Vereditos &amp; Calibração <small><span id="history">Sem consulta</span><span id="period"></span></small></li>
+      </ol>
+
+      <div class="scroll"><table>
+        <thead><tr><th>Fonte</th><th>Idade (s)</th><th>Último sucesso · BRT</th><th>Estado</th></tr></thead>
+        <tbody id="health"></tbody>
+      </table></div>
+    </details>
+    <footer>Horários em BRT (UTC−03:00) ·
+      <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™</a>
+      © 2025 TradingView, Inc. · <a href="/ui/assets/lightweight-charts.LICENSE.txt">LICENSE · Apache 2.0</a> ·
+      <a href="/ui/assets/lightweight-charts.NOTICE.txt">NOTICE</a>
+    </footer>
+  </main>
+</body>
+</html>

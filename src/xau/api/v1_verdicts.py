@@ -1,0 +1,133 @@
+"""`POST/GET/PATCH /v1/verdicts` (escopo `verdicts`, brief §6.9)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Body, Depends, Query, Request, Response
+from pydantic import ValidationError
+from sqlalchemy.orm import Session
+
+from xau.api.params import resolve_asof
+from xau.auth import Principal, require_scope
+from xau.calc.fimathe.result import missing_paths
+from xau.db import get_session
+from xau.jsonutil import ApiError, json_response
+from xau.models import VerdictRow
+from xau.services.gate import GateConfig, load_gate_config
+from xau.services.verdicts import (
+    PATCHABLE_FIELDS,
+    VerdictError,
+    VerdictIn,
+    VerdictPatch,
+    create_verdict,
+    list_verdicts,
+    patch_verdict,
+    superseded_by,
+    verdict_out,
+)
+from xau.settings import Settings
+
+router = APIRouter(prefix="/v1/verdicts", tags=["verdicts"])
+
+
+def _gate_cfg(request: Request) -> GateConfig:
+    settings: Settings = request.app.state.settings
+    return load_gate_config(settings.gate_config)
+
+
+def _raise(exc: VerdictError) -> ApiError:
+    return ApiError(exc.status, exc.code, exc.message)
+
+
+@router.post("", status_code=201)
+def post_verdict(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_scope("verdicts"))],
+    session: Annotated[Session, Depends(get_session)],
+    body: VerdictIn,
+) -> Response:
+    now: datetime = request.app.state.clock()
+    try:
+        row = create_verdict(session, body, _gate_cfg(request), now, created_by=principal.label)
+    except VerdictError as exc:
+        raise _raise(exc) from exc
+    payload = {
+        "verdict_id": row.verdict_id,
+        "created_at": row.created_at,
+        "dossier_sha256": row.dossier_sha256,
+    }
+    return json_response(request, payload, status_code=201)
+
+
+@router.get("")
+def get_verdicts(
+    request: Request,
+    _: Annotated[Principal, Depends(require_scope("verdicts"))],
+    session: Annotated[Session, Depends(get_session)],
+    from_: Annotated[datetime | None, Query(alias="from")] = None,
+    to: datetime | None = None,
+    action: Literal["enter", "wait_retest", "pass"] | None = None,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+    order: Literal["asc", "desc"] = "asc",
+) -> Response:
+    end = resolve_asof(request, to, "to")
+    start = resolve_asof(request, from_, "from") if from_ is not None else end - timedelta(days=7)
+    if start > end:
+        raise ApiError(422, "validation_error", "query.from must be <= query.to")
+    rows = list_verdicts(session, start, end, action, limit, order)
+    sup = superseded_by(session, [r.verdict_id for r in rows])
+    payload = {
+        "from_utc": start,
+        "to_utc": end,
+        "count": len(rows),
+        "verdicts": [verdict_out(r, sup.get(r.verdict_id, [])) for r in rows],
+    }
+    return json_response(request, payload)
+
+
+@router.get("/{verdict_id}")
+def get_verdict(
+    request: Request,
+    verdict_id: str,
+    _: Annotated[Principal, Depends(require_scope("verdicts"))],
+    session: Annotated[Session, Depends(get_session)],
+) -> Response:
+    row = session.get(VerdictRow, verdict_id)
+    if row is None:
+        raise ApiError(404, "verdict_not_found", f"verdict {verdict_id!r} not found")
+    payload = verdict_out(row, superseded_by(session, [verdict_id]).get(verdict_id, []))
+    payload["missing"] = sorted(missing_paths(payload))
+    return json_response(request, payload)
+
+
+@router.patch("/{verdict_id}")
+def patch_verdict_result(
+    request: Request,
+    verdict_id: str,
+    _: Annotated[Principal, Depends(require_scope("verdicts"))],
+    session: Annotated[Session, Depends(get_session)],
+    body: Annotated[dict[str, Any], Body()],
+) -> Response:
+    extra = sorted(set(body) - PATCHABLE_FIELDS)
+    if extra:
+        raise ApiError(
+            422,
+            "immutable_field",
+            f"only {sorted(PATCHABLE_FIELDS)} can be patched; got {extra} "
+            "(corrections are new verdicts with `supersedes`)",
+        )
+    if not body:
+        raise ApiError(422, "validation_error", "empty patch")
+    try:
+        patch = VerdictPatch.model_validate(body)
+    except ValidationError as exc:
+        msg = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()[:10])
+        raise ApiError(422, "validation_error", msg) from exc
+    try:
+        row = patch_verdict(session, verdict_id, patch)
+    except VerdictError as exc:
+        raise _raise(exc) from exc
+    sup = superseded_by(session, [row.verdict_id])
+    return json_response(request, verdict_out(row, sup.get(row.verdict_id, [])))

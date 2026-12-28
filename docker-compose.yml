@@ -1,0 +1,23 @@
+# Sobe a API: `docker compose up -d --build`. O banco fica em ./data (volume); ./config é montado só leitura.
+# A porta é publicada apenas em 127.0.0.1 — exponha pela internet só através de um proxy TLS
+# (Caddy/Cloudflare Tunnel).
+services:
+  api:
+    build: .
+    image: xau-engine:local
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: sqlite:////app/data/xau.db
+      API_HOST: 0.0.0.0
+    # roda com o UID/GID do dono de ./data no host (evita problema de permissão no volume)
+    user: "${XAU_UID:-1000}:${XAU_GID:-1000}"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./config:/app/config:ro
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp

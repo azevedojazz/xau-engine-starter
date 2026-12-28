@@ -1,0 +1,42 @@
+# Gate de referência do Trader (brief §6.9). O SERVIDOR NÃO RECALCULA NEM ALTERA O GATE:
+# ele só confere formato e coerência do veredito com o dossiê e com esta regra.
+#
+# MUDANÇA SÓ PELO DONO (Vision), POR ESCRITO. Qualquer alteração aqui exige nova `version`
+# (ex.: gate.fimathe.v3) e um registro em `change_log` com data e autorização. Vereditos guardam a versão usada.
+version: gate.fimathe.v2
+owner: vision
+change_policy: owner_only_in_writing
+
+# action=enter (p>=0.70) AND cr_valid=yes AND closed_beyond_zn=yes AND with_50_context=yes AND late=no
+# AND news_risk<=3 AND fimathe.state=*_triggered (mesmo lado) AND stop_suggestion presente
+thresholds:
+  action_enter_min_p: 0.70
+  news_risk_max: 3
+  # SEM R:R mínimo — confirmado pelo usuário em 10/12/2026. O R:R é só registrado; a calibração mede
+  # taxa de acerto e expectância em R. Não adicionar `min_rr` aqui sem autorização escrita do dono.
+  min_rr: none
+
+conditions:
+  - action_enter_p
+  - cr_valid
+  - closed_beyond_zn
+  - with_50_context
+  - late_no
+  - news_risk_max
+  - state_triggered_same_side
+  - stop_suggestion_present
+
+# Contradições com fatos do motor: só aceitas com override=true + notes (ficam registradas)
+overridable_rules:
+  - closed_beyond_zn_vs_engine_trigger
+  - late_vs_engine_late_flag
+
+# `closed_outside` (chave antiga) só é aceito se o dossiê usar um destes modos de gatilho
+legacy_entry_trigger_modes:
+  - close_beyond_cr_edge
+
+change_log:
+  - date: "2026-12-10"
+    version: gate.fimathe.v2
+    by: vision
+    note: "gatilho = fechamento M15 além da borda externa da ZN; R:R mínimo removido"

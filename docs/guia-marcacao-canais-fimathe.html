@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Marcação de canais Fimathe · XAU Engine v2</title>
+<style>
+:root{color-scheme:dark;--bg:#070B16;--s:#0F1629;--b:#141D36;--line:#243252;--t:#F1F5F9;--m:#CBD5E1;--g:#F5C451;--up:#10B981;--warn:#F59E0B;--down:#EF4444;--blue:#8abaff;--ok:#55e1b7;--bad:#ff9292}
+:root.light{color-scheme:light;--bg:#f8fafc;--s:white;--b:#eff4fa;--line:#cad5e5;--t:#0f172a;--m:#334155;--g:#92400e;--up:#047857;--down:#bc2633;--blue:#205bb0;--ok:#006347;--bad:#aa1724;--warn:#954300}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:115px}
+body{margin:0;font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums;background:var(--bg);color:var(--m);overflow-wrap:anywhere}
+main,nav>div{width:min(1180px,92%);margin:auto}
+nav{background:var(--bg);position:sticky;top:0;z-index:5;border-bottom:1px solid var(--line)}
+nav>div,nav span,.row,.legend{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+nav>div{padding:14px 0}nav span:first-of-type{gap:22px}
+a,button{font:600 14px/1.4 system-ui;color:var(--m);text-decoration:none}
+button,input,select{border:1px solid var(--line);background:var(--b);border-radius:9px;padding:9px 12px;cursor:pointer}
+a:hover,button:hover,.gold,.over,.tag{color:var(--g)}
+:focus-visible{outline:3px solid var(--blue)}
+header,section,footer{padding:46px 0;border-bottom:1px solid var(--line)}
+header{background:radial-gradient(ellipse at right top,color-mix(in srgb,var(--g) 7%,transparent),transparent 60%)}
+h1,h2,h3,h4,p,figure{margin:0}
+h1,h2,h3,h4,b,strong,th{color:var(--t)}
+h1,h2,h3,h4{line-height:1.18;letter-spacing:-.035em;text-wrap:balance}
+h1{font-size:clamp(38px,4.6vw,66px);letter-spacing:-.052em;margin:14px 0}
+h2{font-size:clamp(28px,3vw,40px);margin:8px 0 24px}
+h3{font-size:25px;margin:34px 0 15px}
+h4{font-size:21px;margin:6px 0 12px}
+.over,.tag{font-size:13px;letter-spacing:.11em;text-transform:uppercase;font-weight:750}
+header p{font-size:19px;max-width:73ch}
+.legend{justify-content:flex-start;gap:10px 24px;margin-top:23px;font-size:15px}
+.legend b:before{content:"";display:inline-block;width:12px;height:12px;background:currentColor;margin-right:8px;border-radius:3px}
+.blue{color:var(--blue)}.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.grid,.fields,.metrics{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
+.three{grid-template-columns:repeat(3,1fr)}
+article,.box,aside{padding:20px;background:var(--s);border:1px solid var(--line);border-radius:16px}
+article p+p,.box p,aside{margin-top:12px}
+code,small,footer{font:500 14px/1.55 system-ui;color:var(--m)}
+code{background:var(--b);padding:2px 6px;border-radius:5px}
+figure{background:var(--bg);border:1px solid var(--line);border-radius:11px;margin:16px 0}
+svg{display:block;width:100%;font-size:15px;font-weight:650}
+aside{border-left:4px solid var(--g);padding:14px 18px}
+section>p{margin-bottom:18px;max-width:85ch}
+table{border-collapse:collapse;width:100%;table-layout:fixed;background:var(--s)}
+td,th{border:1px solid var(--line);padding:10px 16px;text-align:left;vertical-align:top}
+th{background:var(--b)}
+.fields,.metrics{gap:12px;margin-top:14px}
+label,.metric{font-size:14px;font-weight:600}
+input,select{font:inherit;font-size:16px;color:var(--t);width:100%;display:block;margin-top:4px;cursor:auto}
+.metric{background:var(--b);border-radius:10px;padding:10px 12px}
+.metric b{font-size:19px;display:block}
+#sim figure{margin:0}#sim .box{align-self:start}
+#warning{color:var(--bad);font-weight:700}
+[hidden]{display:none!important}
+@media(max-width:1050px){
+nav span:first-of-type{order:3;width:100%;justify-content:center}
+.three{grid-template-columns:repeat(2,1fr)}
+.grid{gap:12px}article,.box{padding:15px}
+}
+@media(max-width:740px){
+.grid{grid-template-columns:1fr}nav>div{padding:8px 0}nav span:first-of-type{gap:4px;justify-content:space-between}
+nav a,nav button{font-size:12px}nav button{padding:7px}nav span{gap:5px}
+header,section{padding:32px 0}header p{font-size:17px}td,th{padding:9px;font-size:15px}
+.fields,.metrics{gap:8px}.metric b{font-size:17px}.metric{padding:9px}
+}
+@media print{
+@page{size:A4;margin:10mm}
+#tracar{break-before:page}
+section>p{break-inside:avoid}
+nav,button{display:none}
+*{print-color-adjust:exact}
+main{width:100%}header,section,footer{padding:12px 0}
+body{font-size:10pt}h1{font-size:27pt}h2{font-size:20pt}h3{font-size:15pt;margin-top:14px}h4{font-size:12pt}
+header p,.tag,.over,code,small,footer,label,.metric{font-size:9pt}
+article,.box,aside{padding:8px}.grid{gap:8px;grid-template-columns:repeat(2,1fr)}
+.three{grid-template-columns:repeat(3,1fr)}
+article,figure,aside,tr,.box,.grid,table{break-inside:avoid}
+h2,h3,.over,section>p{break-after:avoid}
+figure{margin:8px 0}td,th{padding:4px}
+input,select,.metric b{font-size:10pt;padding:3px}
+}
+</style>
+</head>
+<body>
+<nav><div>
+<a href="./guia-visual-xau-engine.html" class="gold">← Guia XAU Engine</a>
+<span><a href="#modos">Modos</a><a href="#tracar">Como traçar</a><a href="#atraso">Atraso</a><a href="#pos">Pós-entrada</a><a href="#simulador">Simulador</a></span>
+<span><button id="theme">Tema claro</button><button onclick="window.print()">Imprimir / PDF</button></span>
+</div></nav>
+<main>
+<header>
+<div class="over">XAU Engine v2 &nbsp; / &nbsp; GOLD · XM &nbsp; / &nbsp; M15</div>
+<h1>Marcação de canais <span class="gold">Fimathe</span></h1>
+<p>Marque o piso e o teto do canal de referência. Projete a mesma largura para o lado escolhido e espere a vela de 15 minutos fechar além da zona neutra.</p>
+<div class="legend"><b class="gold">CR · Canal de referência</b><b class="blue">ZN · Zona neutra</b><b class="ok">T1 e T2 · Alvos</b><b class="bad">Stop · Limite de perda</b></div>
+</header>
+<section id="modos">
+<div class="over">01 &nbsp; / &nbsp; Origem do canal</div>
+<h2>Os 3 modos de marcação</h2>
+<div class="grid three">
+<article><div class="tag">01 · Padrão do Vision</div><h4>Manual Top-Down</h4><code>cr_mode: manual</code>
+<figure data-chart="manual"></figure>
+<p>Leia a estrutura no tempo maior. No M15, procure corpos que respeitem dois níveis repetidos. Use topos e fundos limpos, sem perseguir um pavio isolado.</p>
+<p>No <b>/ui</b>, informe só <b>CR inferior, CR superior e lado</b>. O motor calcula 50%, ZN, stop, T1 e T2.</p></article>
+<article><div class="tag">02 · Horário fixo</div><h4>Canal de abertura</h4><code>opening_channel</code>
+<figure data-chart="open"></figure>
+<p>Espere fechar as <b>4 primeiras velas M15</b> da sessão. O pavio mais alto dá o teto e o mais baixo dá o piso. A quinta vela fica fora da medição.</p>
+<p>Use a hora local da praça escolhida. Tóquio abre às <b>09:00</b>, Londres às <b>08:00</b> e Nova York às <b>09:30</b>.</p></article>
+<article><div class="tag">03 · Referência estrutural</div><h4>Pivôs confirmados</h4><code>2 + 2</code>
+<figure data-chart="pivot"></figure>
+<p>No topo, compare duas máximas menores à esquerda e duas à direita. No fundo, procure duas mínimas maiores de cada lado.</p>
+<p><b>O pivô só existe depois da 2ª vela à direita fechar.</b> Ligue o último topo e o último fundo confirmados para delimitar o CR.</p></article>
+</div></section>
+<section id="tracar">
+<div class="over">02 &nbsp; / &nbsp; Antes da entrada</div>
+<h2>Como traçar um bom canal</h2>
+<h3>1. Compare a largura com a volatilidade</h3>
+<p><b>W = teto − piso.</b> Divida W pelo ATR(14) do M15, que mede a amplitude média recente. A faixa de referência vai de <b>0,6× a 4,0× ATR</b>. Nos exemplos, o ATR vale US$ 6,49 e o spread vale US$ 0,53.</p>
+<div class="grid three">
+<article><div class="tag bad">× &nbsp; Menos de 0,6× ATR</div><h4>Apertado demais</h4><figure data-chart="small"></figure>
+<p>Em US$ 3,00, o spread consome <b>17,7%</b>. Acima de 15%, aparece <code>spread_warn</code>. Uma oscilação comum já pode levar ao stop.</p></article>
+<article><div class="tag ok">✓ &nbsp; 1,0× a 2,5× ATR</div><h4>Faixa saudável</h4><figure data-chart="good"></figure>
+<p>Em US$ 12,00, o spread fica em <b>4,4%</b>. Busque menos de 8%. Em canais de US$ 7,50 a 16, o risco de dois canais fica perto de US$ 15–32 no lote 0,01. Há mais espaço no dia para buscar T2.</p></article>
+<article><div class="tag warn">! &nbsp; Acima de 3,5–4,0× ATR</div><h4>Largo demais</h4><figure data-chart="large"></figure>
+<p>Com W de US$ 28,00, o stop de dois canais custa <b>US$ 56,53</b> no lote 0,01. O preço precisa andar mais US$ 56 até T2 antes das 17:00 de NY.</p></article>
+</div>
+<h3>2. Escolha o lado pela linha de 50%</h3>
+<p>O meio do CR é a média entre piso e teto. A ZN tem a mesma largura W do CR. Nas fórmulas, ZN indica a <b>borda externa</b> dessa faixa.</p>
+<div class="grid" id="lados">
+<article><h4>Compra · acima de 50%</h4><figure data-chart="buy"></figure><p>Projete a ZN acima do teto. Posicione o <b>stop no piso − 1 spread congelado</b>.</p><p class="ok">T1 = ZN + 1 × W &nbsp; · &nbsp; T2 = ZN + 2 × W</p></article>
+<article><h4>Venda · abaixo de 50%</h4><figure data-chart="sell"></figure><p>Projete a ZN abaixo do piso. Posicione o <b>stop no teto + 1 spread congelado</b>.</p><p class="ok">T1 = ZN − 1 × W &nbsp; · &nbsp; T2 = ZN − 2 × W</p></article>
+</div>
+<aside><b>T07 · Venceu o stop fora dos dois canais</b> (<code>cr_far</code>). Apertar para um canal (<code>zn_inner</code>) praticamente dobrou o drawdown máximo, de <b>186R para 377R</b> em T1 e de <b>218R para 423R</b> em T2. Um R representa o risco inicial da operação.</aside>
+<h3>3. Espere o fechamento M15</h3>
+<p>Exemplo de compra. Observe a última vela. Na venda, inverta a leitura e exija fechamento abaixo da borda externa.</p>
+<div class="grid three">
+<article><div class="tag blue">01 · Aguarde</div><h4>Armado</h4><figure data-chart="armed"></figure><p>Fechou dentro da ZN. O plano está armado e ainda aguarda rompimento.</p></article>
+<article><div class="tag warn">02 · Só pavio</div><h4>Não é gatilho</h4><figure data-chart="wick"></figure><p>O pavio passou da borda, mas o corpo fechou dentro da ZN. Fechar exatamente na linha também não basta.</p></article>
+<article><div class="tag ok">03 · Fechamento fora</div><h4>Gatilho M15</h4><figure data-chart="trigger"></figure><p>A vela fechou <b>estritamente além</b> da borda externa. Agora confira quanto da expansão já foi consumido.</p></article>
+</div></section>
+<section id="atraso">
+<div class="over">03 &nbsp; / &nbsp; Passo 3 do /ui</div><h2>Como ler o atraso no gatilho</h2>
+<p>Da borda da ZN até T1 há uma largura W. Meça quanto desse caminho a vela percorreu até o <b>fechamento</b> e até o <b>extremo</b> do pavio. Na compra, use a máxima. Na venda, a mínima.</p>
+<div class="grid three">
+<article><div class="tag ok">✓ &nbsp; OK</div><h4>Entrada limpa</h4><figure data-chart="clean"></figure><b>Fechamento 20% · Extremo 32%</b><p>A vela terminou perto da borda. Sobram 1,80 W até T2, preservando melhor a relação entre ganho potencial e risco.</p></article>
+<article><div class="tag warn">! &nbsp; Atrasado (extremo)</div><h4>Pavio esticado</h4><figure data-chart="stretch"></figure><b>Fechamento 30% · Extremo 72%</b><p>O preço avançou quase até T1 e devolveu boa parte do movimento. O pavio sinaliza maior risco de retorno à ZN.</p></article>
+<article><div class="tag bad">× &nbsp; Atrasado</div><h4>Fechamento estourado</h4><figure data-chart="late"></figure><b>Fechamento 85% · Extremo 94%</b><p>Restam só 15% da primeira expansão. Até T2 sobram 1,15 W, enquanto o stop ficou a 2,85 W mais o spread.</p></article>
+</div>
+<aside>Nas simulações M15 do projeto, filtrar o pavio esticado elevou o resultado de <b>+$1.123 para +$1.422</b> e reduziu a queda máxima de <b>−$662 para −$471</b>. São resultados históricos da amostra.</aside>
+</section><section id="pos">
+<div class="over">04 &nbsp; / &nbsp; Gestão do plano</div><h2>Como encarar o canal depois da entrada</h2>
+<p>Mantenha as bordas originais como referência. Os quatro exemplos abaixo acompanham uma compra. Leia a gravidade do aviso antes de agir.</p>
+<div class="grid">
+<article><div class="tag warn">01 · Caution</div><h4>Pullback para dentro da ZN</h4><code>returned_inside_zn</code><figure data-chart="return"></figure><p><b>O retorno por si só não invalida o plano.</b> Cerca de 44% dos gatilhos testam a ZN nas duas primeiras velas. Evite sair no susto. Aqui o preço retoma até T2, uma trajetória possível.</p></article>
+<article><div class="tag blue">02 · Info</div><h4>Clímax de volume contra</h4><code>volume_climax_against</code><figure data-chart="volume"></figure><p>A barra alta mostra volume excepcional numa vela contrária. <b>Não encerre só por esse sinal.</b> Os testes de 4,2 anos refutaram a saída por clímax isolado.</p></article>
+<article><div class="tag bad">03 · Alerta alto</div><h4>Volatilidade ou notícia</h4><figure data-chart="alert"></figure><p>Os únicos avisos vermelhos de gestão são <b>volatilidade em expansão contra a posição</b> ou <b>evento de alto impacto em até 15 minutos</b>. Confira a exposição e os limites do plano imediatamente.</p></article>
+<article><div class="tag">04 · Fim do dia</div><h4>Chegando às 17:00 de NY</h4><figure data-chart="time"></figure><p>Para day trade, encerre por volta de <b>16:45 de NY</b>, antes do spread pré-pausa e do swap. No exemplo comprado de 0,01 lote, −US$ 0,75/noite e −US$ 2,25 na quarta. Confira as condições vigentes na XM.</p><p>Feche o plano no <b>/ui</b> e lance o resultado real no <b>Diário</b>.</p></article>
+</div></section>
+<section id="simulador">
+<div class="over">05 &nbsp; / &nbsp; Prática</div><h2>Bom canal ou armadilha?</h2>
+<table><thead><tr><th class="ok">✓ Bom canal</th><th class="bad">× Canal armadilha</th></tr></thead>
+<tbody>
+<tr><td>Topo e fundo com vários toques limpos.</td><td>Limites escolhidos por um pavio isolado.</td></tr>
+<tr><td>W perto de 1,0 a 2,5 ATR.</td><td>W abaixo de 0,6 ou acima de 4 ATR.</td></tr>
+<tr><td>Spread abaixo de 8% da largura.</td><td>Spread acima de 15% da largura.</td></tr>
+<tr><td>Lado coerente com a metade do CR.</td><td>Projeção contra o lado definido pelos 50%.</td></tr>
+<tr><td>Fechamento fora, perto da ZN.</td><td>Só pavio ou expansão quase consumida.</td></tr>
+<tr><td>Risco calculado e tempo até a pausa.</td><td>Stop apertado para caber na banca ou sessão no fim.</td></tr>
+</tbody></table>
+<div id="sim">
+<h3>Simulador de canal</h3>
+<div class="grid">
+<div class="box">
+<div class="row"><b>Parâmetros · GOLD</b><button id="reset">Restaurar exemplo</button></div>
+<form class="fields" onsubmit="return false">
+<label>CR inferior<input id="low" type="number" step="0.01" value="3644.29"></label>
+<label>CR superior<input id="high" type="number" step="0.01" value="3659.09"></label>
+<label>Lado<select id="side"><option>Venda</option><option>Compra</option></select></label>
+<label>Spread (US$)<input id="spread" type="number" step="0.01" min="0" value="0.53"></label>
+<label>ATR(14) M15<input id="atr" type="number" step="0.01" value="6.49"></label>
+<label>Banca (US$)<input id="bank" type="number" step="0.01" value="2500"></label>
+</form>
+<p id="warning" role="alert" hidden></p>
+<div id="results" aria-live="polite">
+<div class="metrics" id="numbers"></div>
+<p><b>Banca mínima por risco</b></p>
+<div id="minimum"></div>
+</div></div>
+<div class="box"><figure id="diagram"></figure>
+<p><b>Entrada teórica na borda externa da ZN.</b> O risco até o stop equivale a 2 W mais o spread congelado. A distância entre o stop e o CR está ampliada para leitura.</p>
+<p>Em 0,01 lote, assumimos US$ 1 por US$ 1 de variação. Para os ganhos líquidos, descontamos um spread na saída de cada cenário, sem comissão, swap ou deslizamento.</p>
+<p><b>Compra entra Ask/sai Bid. Venda entra Bid/sai Ask.</b> É 1 spread total no round-trip. T1 e T2 são saídas alternativas.</p>
+</div></div></div>
+</section>
+<footer>XAU Engine v2 · GOLD / XM &nbsp; · &nbsp; Guia educacional offline. Velas ilustrativas e parâmetros de exemplo do projeto. Custos reais variam e resultados passados não garantem desempenho futuro.</footer>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const light=on=>{
+ document.documentElement.classList.toggle('light',on);
+ $('theme').textContent=on?'Tema escuro':'Tema claro';
+};
+$('theme').onclick=()=>light(!document.documentElement.classList.contains('light'));
+let prior;
+window.onbeforeprint=()=>{prior=document.documentElement.classList.contains('light');light(true)};
+window.onafterprint=()=>light(prior);
+
+function canvas(host,w,h,title){
+ host.replaceChildren();
+ function node(parent,name,attrs){
+  const n=document.createElementNS('http://www.w3.org/2000/svg',name);
+  for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);
+  parent.append(n);return n;
+ }
+ const svg=node(host,'svg',{viewBox:[0,0,w,h].join(' '),role:'img','aria-label':title});
+ const color=c=>'var(--'+c+')';
+ function line(x,y,x2,y2,c='line',dash='',size=1.4){
+  node(svg,'line',{x1:x,y1:y,x2,y2,stroke:color(c),'stroke-dasharray':dash,'stroke-width':size});
+ }
+ function rect(x,y,width,height,c,opacity=1,stroke='none'){
+  node(svg,'rect',{x,y,width,height,rx:2,fill:color(c),'fill-opacity':opacity,stroke:stroke==='none'?stroke:color(stroke)});
+ }
+ function label(x,y,value,c='m',anchor='start',size=15){
+  const t=node(svg,'text',{x,y:y+5,fill:color(c),'text-anchor':anchor,'font-size':size});
+  t.textContent=value;return t;
+ }
+ function candles(values,x,step,bw=11){
+  values.forEach(([a,b,hi=Math.min(a,b)-7,lo=Math.max(a,b)+7],i)=>{
+   const cx=x+i*step,c=a>b?'up':'down';
+   line(cx,hi,cx,lo,c,'',2);
+   rect(cx-bw/2,Math.min(a,b),bw,Math.max(2,Math.abs(b-a)),c);
+  });
+ }
+ function path(ys,x,step,bw=11){
+  candles(ys.slice(1).map((v,i)=>[ys[i],v,Math.min(ys[i],v)-5-i%4,Math.max(ys[i],v)+6+i%3]),x,step,bw);
+ }
+ for(let y=24;y<h-10;y+=40)line(12,y,w-12,y);
+ for(let x=32;x<w-10;x+=48)line(x,12,x,h-12);
+ return {line,rect,label,candles,path};
+}
+function draw(host){
+ const k=host.dataset.chart,side=['buy','sell'].includes(k),post=['return','volume','alert','time'].includes(k);
+ const w=side||post?480:340,h=side?344:post?214:230;
+ const {line,rect,label,candles,path}=canvas(host,w,h,host.parentNode.querySelector('h4').textContent);
+ function level(y,name,c='g',end=241,dash=''){
+  line(12,y,end,y,c,dash);label(end+9,y,name,c);
+ }
+ function band(y,height,c='g',end=241){rect(12,y,end-12,height,c,.105)}
+ if(k==='manual'){
+  band(22,90,'blue');band(112,90);
+  level(22,'ZN','blue');level(112,'Teto');level(157,'50%','m',241,'5 4');level(202,'Piso');
+  path([177,151,112,130,176,202,183,134,112,143,192,202,162,125,99,76],23,14.7,9);
+ }else if(k==='open'){
+  band(45,135);rect(16,16,144,197,'g',.055,'g');
+  level(45,'Máx.');level(180,'Mín.');
+  candles([[143,96,73,155],[96,70,45,109],[70,134,57,149],[134,114,90,180],[114,81,64,125],[81,55,24,104]],34,36,18);
+  for(let i=0;i<4;i++)label(34+i*36,198,i+1,'g','middle');
+ }else if(k==='pivot'){
+  band(49,123);level(49,'Topo');level(172,'Fundo');
+  line(70,49,185,172,'m','4 4');
+  candles([[126,99],[99,77],[77,63,49,88],[63,79,59,93],[79,102],[102,126],[126,145],[145,156,137,172],[156,139,132,161],[139,119]],24,23,13);
+  ['−2','−1','P','+1','+2'].forEach((v,i)=>label(24+23*i,24,v,'g','middle',13));
+  for(const [x,y] of [[116,102],[231,119]]){
+   line(x,y,x,188,'ok','3 4');rect(x-4,y-4,8,8,'ok');
+  }
+  label(170,204,'■ Confirmação no fechamento de +2','ok','middle',14);
+ }else if(['small','good','large'].includes(k)){
+  const n={small:3,good:12,large:28}[k],d=n*2.7;
+  band(106-d,2*d);level(106-d,'');level(106+d,'');
+  label(250,106,n.toFixed(0)+' US$','g');
+  path([.8,.3,-.9,-.2,.7,1,.2,-.6,-1,-.4,.4,.9,.3,-.6].map(v=>106+v*d),24,17);
+  label(170,207,'W = '+(n/6.49).toFixed(2).replace('.',',')+' × ATR','m','middle');
+ }else if(side){
+  const buy=k==='buy',y=v=>buy?v+14:h-v-14;
+  band(y(buy?150:214),64,'blue',355);band(y(buy?214:278),64,'g',355);
+  for(const [v,name,c] of [[22,'T2','ok'],[86,'T1','ok'],[150,'ZN externa','blue'],[214,buy?'Teto':'Piso','g'],[246,'50%','m'],[278,buy?'Piso':'Teto','g'],[306,'Stop','bad']])level(y(v),name,c,355,v===246?'5 5':'');
+  path([261,244,264,235,222,240,230,203,178,193,168,133,144,101,73,90,55,22].map(y),26,17,10);
+  label(321,y(182),'ZN','blue');label(321,y(231),'CR','g');
+ }else if(['armed','wick','trigger'].includes(k)){
+  band(81,102,'blue');level(81,'Borda','blue');level(183,'CR');label(250,135,'ZN','blue');
+  path([209,189,160,168,128,148,137],27,27,15);
+  const close=k==='trigger'?49:108;
+  candles([[137,close,k==='armed'?95:32,151]],199,0,19);
+  line(208,close,241,close,'ok','3 3');label(250,close,'Fechou','ok');
+ }else if(!post){
+  const [a,b]={clean:[20,32],stretch:[30,72],late:[85,94]}[k],y=v=>149-1.24*v;
+  band(149,69,'blue');level(25,'T1','ok');level(149,'ZN','blue');
+  path([210,186,193,167,182,174],26,26,15);
+  candles([[174,y(a),y(b),188]],160,0,21);
+  const tip=y(b)+(b>90?14:-10);
+  line(160,y(b),129,tip,'m');label(120,tip,b+'%','m','end');
+  line(171,y(a),195,y(a),'ok');label(202,y(a),a+'%','ok');
+ }else{
+  const base=k==='volume'?96:k==='alert'?98:142;
+  band(base,57,'blue',352);level(base,'ZN','blue',352);
+  if(k==='return'){
+   level(24,'T2','ok',352);level(83,'T1','ok',352);
+   path([180,163,134,113,156,168,148,119,88,99,67,46,58,24],26,24,14);
+   rect(90,151,43,30,'warn',.1,'warn');
+  }else if(k==='volume'){
+   path([130,108,83,69,50,62,36,81,72,57,69,39,29],26,26,15);
+   [15,19,21,14,18,16,56,22,18,15,24,18].forEach((v,i)=>rect(19+i*26,201-v,14,v,i===6?'down':'blue',.8));
+   label(361,185,'Volume');
+  }else if(k==='alert'){
+   path([135,108,86,53,46,56,40,52,44,65,58,99,171],26,26,15);
+   line(340,25,340,197,'bad','4 4');label(361,49,'≤ 15 min','bad');
+  }else{
+   path([181,154,121,94,105,80,57,78,62,50,70,46,63],26,24,14);
+   line(314,20,314,177,'g','5 4');rect(325,16,133,161,'warn',.1);
+   label(314,192,'16:45','g','middle');label(415,192,'17:00','m','middle');label(392,72,'Pausa','warn','middle');
+  }
+ }
+}
+document.querySelectorAll('[data-chart]').forEach(draw);
+const fmt=n=>n.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2,useGrouping:false});
+const usd=n=>'US$ '+fmt(n);
+function update(){
+ const [lo,hi,s,atr,bank]=['low','high','spread','atr','bank'].map(id=>$(id).valueAsNumber);
+ const msg=![lo,hi,s,atr,bank].every(Number.isFinite)?'Preencha todos os campos numéricos.':
+ hi<=lo?'O CR superior precisa ser maior que o CR inferior.':
+ lo<=0||atr<=0||bank<=0||s<0?'Use preços, ATR e banca positivos e spread igual ou maior que zero.':
+ [lo,hi,s,atr,bank].some(n=>n>999999999||Math.abs(n*100-Math.round(n*100))>0.00002)?'Use até duas casas decimais e valores abaixo de 1 bilhão.':'';
+ $('warning').textContent=msg;$('warning').hidden=!msg;
+ $('results').hidden=$('diagram').hidden=!!msg;
+ if(msg)return;
+ const buy=$('side').value==='Compra',d=buy?1:-1;
+ const w=Math.round((hi-lo)*100)/100,zn=(buy?hi:lo)+d*w,stop=(buy?lo:hi)-d*s;
+ const risk=2*w+s,ratio=w/atr,pct=100*s/w;
+ function add(parent,tag,txt,cls=''){
+  const el=document.createElement(tag);el.className=cls;el.textContent=txt;parent.append(el);return el;
+ }
+ $('numbers').replaceChildren();$('minimum').replaceChildren();
+ function metric(name,value,note,cls){
+  const box=add($('numbers'),'div',name,'metric');
+  add(box,'b',value);if(note)add(box,'small',note,cls);
+ }
+ const within=ratio>=.6-1e-10&&ratio<=4+1e-10;
+ metric('Largura W',usd(w));
+ metric('W / ATR',fmt(ratio)+'×',within?'✓ Na faixa 0,6–4,0×':'! Fora de 0,6–4,0×',within?'ok':'warn');
+ const warn=pct>15+1e-10;
+ metric('Spread / CR',fmt(pct)+'%',warn?'! spread_warn':'Até 15%',warn?'warn':'');
+ metric('Risco no lote 0,01',usd(risk));
+ metric('Ganho líquido T1',usd(w-s));
+ metric('Ganho líquido T2',usd(2*w-s));
+ metric('Banca arriscada',fmt(100*risk/bank)+'%');
+ metric('Borda externa ZN',fmt(zn));
+ for(const p of [.25,.5,1]){
+  const row=add($('minimum'),'div','','row');
+  add(row,'span',fmt(p)+'%');add(row,'b',usd(risk*100/p));
+ }
+ const {rect,line,label,path}=canvas($('diagram'),360,398,$('side').value+' · Níveis em US$');
+ const y=v=>buy?v:398-v;
+ rect(12,y(buy?184:260),336,76,'blue',.12);
+ rect(12,y(buy?260:336),336,76,'g',.12);
+ path([320,284,303,279,243,213,229,166,135,148,100,75,89,47].map(y),25,11,7);
+ const levels=[[32,'T2',zn+2*d*w,'ok'],[108,'T1',zn+d*w,'ok'],[184,'ZN',zn,'blue'],
+ [260,buy?'CR sup.':'CR inf.',buy?hi:lo,'g'],[298,'50%',Math.round((hi+lo)*50)/100,'m'],
+ [336,buy?'CR inf.':'CR sup.',buy?lo:hi,'g'],[375,'Stop',stop,'bad']];
+ for(const [v,name,price,c] of buy?levels:levels.reverse()){
+  line(12,y(v),177,y(v),c,v===298?'4 4':'');
+  label(183,y(v),name,c);
+  label(347,y(v),fmt(price),c,'end',Math.min(17,171/fmt(price).length));
+ }
+ label(183,y(222),'Zona neutra','blue');
+}
+document.querySelector('form').addEventListener('input',update);
+$('reset').onclick=()=>{document.querySelector('form').reset();update()};
+update();
+</script>
+</body>
+</html>

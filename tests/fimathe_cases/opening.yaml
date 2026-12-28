@@ -1,0 +1,79 @@
+four_bars: &four_bars
+  - [4066, 4068, 4062, 4065]
+  - [4065, 4069, 4064, 4068]
+  - [4068, 4070, 4065, 4067]
+  - [4067, 4069, 4063, 4066]
+cases:
+  - name: '21: four wicks at fixed UTC with observed GMT+2'
+    cr: {cr_mode: opening_channel, cr_start: '2026-12-10T20:00:00-03:00', plan_id: pln_000045, note: teste}
+    side: buy
+    offsets: [120, 120, 120, 120]
+    bars: *four_bars
+    expected:
+      state: waiting
+      state_detail.since_utc: '2026-12-11T00:00:00Z'
+      cr.cr_low: 4062
+      cr.cr_high: 4070
+      marking.mode: opening_channel
+      marking.plan_id: pln_000045
+      marking.notes: teste
+      marking.start_utc: '2026-12-10T23:00:00Z'
+      marking.start_server_time: '2026-12-11T01:00:00+02:00'
+      marking.candles_used.0: {open_utc: '2026-12-10T23:00:00Z', open_server_time: '2026-12-11T01:00:00+02:00', o: 4066, h: 4068, l: 4062, c: 4065}
+      marking.candles_used.3.open_utc: '2026-12-10T23:45:00Z'
+      marking.candles_used.3.open_server_time: '2026-12-11T01:45:00+02:00'
+  - name: '21: same GMT+3 candles, body extremes'
+    cr: {cr_mode: opening_channel, cr_start: '2026-12-10T20:00:00-03:00', cr_price_basis: body}
+    side: sell
+    offsets: [180, 180, 180, 180]
+    bars: *four_bars
+    expected:
+      state: waiting
+      cr.cr_low: 4065
+      cr.cr_high: 4068
+      marking.price_basis: body
+      marking.start_server_time: '2026-12-11T02:00:00+03:00'
+      marking.candles_used.3.open_utc: '2026-12-10T23:45:00Z'
+      marking.candles_used.3.open_server_time: '2026-12-11T02:45:00+03:00'
+  - name: '21: measured offsets change within the opening channel'
+    cr: {cr_mode: opening_channel, cr_start: '2026-12-10T20:00:00-03:00', cr_candles: 3}
+    offsets: [120, 180, missing, 180]
+    bars: *four_bars
+    expected:
+      state: waiting
+      marking.candles_used.1.open_server_time: '2026-12-11T02:15:00+03:00'
+      marking.candles_used.2.open_server_time: missing
+      param_status.cr_candles: decisao_de_projeto
+  - name: '21: missing interior bar yields no CR'
+    cr: {cr_mode: opening_channel, cr_start: '2026-12-10T20:00:00-03:00'}
+    bar_minutes: [0, 30, 45, 60]
+    bars: *four_bars
+    warnings: [opening_channel_incomplete]
+    expected: {state: no_cr, cr.cr_size: missing, marking.candles_used.1.open_utc: '2026-12-10T23:30:00Z'}
+  - name: '21: last opening candle still in progress'
+    cr: {cr_mode: opening_channel, cr_start: '2026-12-10T20:00:00-03:00'}
+    asof: '2026-12-10T23:59:59Z'
+    bars: *four_bars
+    warnings: [opening_channel_incomplete]
+    expected: {state: no_cr}
+  - name: '21: first opening candle absent'
+    cr: {cr_mode: opening_channel, cr_start: '2026-12-10T20:00:00-03:00'}
+    bar_minutes: [15, 30, 45, 60]
+    offsets: [120, 120, 120, 120]
+    bars: *four_bars
+    warnings: [opening_channel_incomplete]
+    expected: {state: no_cr, marking.start_server_time: missing}
+  - name: '21: misaligned start maps to dedicated exception'
+    cr: {cr_mode: opening_channel, cr_start: '2026-12-10T20:01:00-03:00'}
+    bars: *four_bars
+    raises: StartNotAligned
+  - name: '21: missing configured start stays incomplete'
+    params: {cr_mode: opening_channel}
+    bars: *four_bars
+    warnings: [opening_channel_incomplete]
+    expected: {state: no_cr, marking.start_utc: missing, marking.candles_used: []}
+  - name: '21: a nonfinite candle cannot define the opening range'
+    cr: {cr_mode: opening_channel, cr_start: '2026-12-10T20:00:00-03:00', cr_candles: 1}
+    bars: [[4066, .nan, 4062, 4065]]
+    warnings: [opening_channel_incomplete]
+    expected: {state: no_cr, marking.candles_used: []}

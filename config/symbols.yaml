@@ -1,0 +1,9 @@
+# Mapa de aliases → símbolo canônico.
+version: symbols.v1
+canonical: XAUUSD
+aliases:
+  XAUUSD: XAUUSD
+  GOLD: XAUUSD
+  XAU/USD: XAUUSD
+  XAU_USD: XAUUSD
+  C:XAUUSD: XAUUSD

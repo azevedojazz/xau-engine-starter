@@ -1,0 +1,130 @@
+cases:
+  - name: '9: buy armed at exact outer edge'
+    side: buy
+    bars: [[4067, 4070, 4062, 4069], [4069, 4078, 4069, 4078]]
+    expected:
+      state: buy_armed
+      armed: {occurred: true, first_close_outside_cr_inside_zn_utc: '2026-12-10T23:30:00Z', closes_in_zn: 1}
+      last_close_vs_zn: beyond_cr_inside_zn
+      events: [armed_entered_zn]
+      trigger.occurred: false
+      consumed.expansion1_consumed_pct: missing
+  - name: '9: buy trigger follows two closes in the ZN'
+    side: buy
+    bars: [[4067, 4070, 4062, 4069], [4069, 4074, 4069, 4073], [4073, 4078, 4072, 4078], [4078, 4080.1, 4076.2, 4079.5], [4079.5, 4080, 4079, 4079.2]]
+    expected:
+      state: buy_triggered
+      state_detail.since_utc: '2026-12-11T00:00:00Z'
+      armed.closes_in_zn: 2
+      trigger.occurred: true
+      trigger.bar_open_utc: '2026-12-10T23:45:00Z'
+      trigger.bars_since_trigger: 1
+      trigger.closes_beyond_since: 2
+      trigger.close_beyond_level: 1.5
+      trigger.retest: {occurred: false, min_distance_to_level_since: 1}
+      events: [armed_entered_zn, trigger_close_beyond_zn]
+  - name: '9: sell armed at exact outer edge'
+    side: sell
+    bars: [[4065, 4070, 4062, 4063], [4063, 4063, 4054, 4054]]
+    expected:
+      state: sell_armed
+      armed.closes_in_zn: 1
+      last_close_vs_zn: beyond_cr_inside_zn
+      trigger.occurred: false
+  - name: '9: sell trigger mirrors buy'
+    side: sell
+    bars: [[4065, 4070, 4062, 4063], [4063, 4063, 4054, 4054], [4054, 4055.8, 4051.9, 4052.5]]
+    expected:
+      state: sell_triggered
+      trigger.close_beyond_level: 1.5
+      trigger.bars_since_trigger: 0
+      consumed.expansion1_consumed_pct: 26.25
+  - name: '10: direct buy trigger after a close inside CR'
+    side: buy
+    bars: [[4068, 4070, 4064, 4069], [4069, 4079, 4069, 4079]]
+    expected: {state: buy_triggered, armed.occurred: false, events: [trigger_close_beyond_zn]}
+  - name: '10: direct sell trigger after a close inside CR'
+    side: sell
+    bars: [[4064, 4068, 4062, 4063], [4063, 4063, 4053, 4053]]
+    expected: {state: sell_triggered, armed.occurred: false, events: [trigger_close_beyond_zn]}
+  - name: '11: wick above ZN with close on CR edge'
+    side: buy
+    bars: [[4068, 4079, 4068, 4070]]
+    expected: {state: waiting, trigger.occurred: false, last_close_vs_zn: inside_cr_above_50, events: [wick_beyond_zn_outer_edge]}
+  - name: '11: wick below ZN with rounded close equal to ZN edge'
+    side: sell
+    bars: [[4056, 4059, 4051, 4053.9999999]]
+    expected: {state: sell_armed, trigger.occurred: false, events: [wick_beyond_zn_outer_edge, armed_entered_zn]}
+  - name: '12: a close beyond the CR only arms the Vision mode'
+    side: buy
+    bars: [[4069, 4072, 4069, 4071]]
+    expected: {state: buy_armed, trigger.occurred: false, entry_trigger_mode: close_beyond_zn_outer_edge}
+  - name: '13a: armed returns to waiting inside the CR'
+    side: buy
+    bars: [[4069, 4072, 4069, 4071], [4071, 4071, 4068, 4069]]
+    expected: {state: waiting, armed.occurred: true, trigger.occurred: false}
+  - name: '13b: triggered buy returns inside the ZN and stays invalidated'
+    side: buy
+    params: {invalidate_on_back_inside_zn: true}
+    bars: [[4070, 4079, 4069, 4079], [4079, 4080, 4075, 4075], [4074, 4094, 4074, 4080]]
+    expected:
+      state: invalidated
+      state_detail.invalidation_reason: closed_back_inside_zn
+      state_detail.since_utc: '2026-12-10T23:30:00Z'
+      trigger.returned_inside_zn: true
+      trigger.returned_inside_cr: false
+      trigger.retest.occurred: true
+      trigger.bars_since_trigger: 2
+      trigger.closes_beyond_since: 2
+      consumed.expansion1_consumed_pct: 200
+      events: [trigger_close_beyond_zn, retest_of_zn_outer_edge, closed_back_inside_zn]
+  - name: '13b: triggered sell may return to ZN and CR under Vision default'
+    side: sell
+    bars: [[4062, 4063, 4053, 4053], [4053, 4057, 4052, 4056], [4056, 4065, 4056, 4064], [4064, 4064, 4051, 4052]]
+    expected:
+      state: sell_triggered
+      state_detail.invalidation_reason: none
+      trigger.returned_inside_zn: true
+      trigger.returned_inside_cr: true
+      trigger.retest: {occurred: true, min_distance_to_level_since: 0}
+      param_status.invalidate_on_back_inside_zn: confirmado_pelo_usuario
+      events: [trigger_close_beyond_zn, retest_of_zn_outer_edge, closed_back_inside_zn]
+  - name: '13b: close exactly on shared edge is a return inside the CR'
+    side: buy
+    params: {invalidate_on_back_inside_zn: true}
+    bars: [[4070, 4079, 4069, 4079], [4079, 4079, 4070, 4070]]
+    expected: {state: invalidated, state_detail.invalidation_reason: closed_back_inside_zn, trigger.returned_inside_cr: true, trigger.returned_inside_zn: false}
+  - name: '13c: a deep V hits the sell stop with only a wick'
+    side: sell
+    bars: [[4062, 4063, 4053, 4053], [4053, 4070.3, 4052, 4053]]
+    expected: {state: invalidated, state_detail.invalidation_reason: stop_level_hit, events: [trigger_close_beyond_zn, stop_level_hit]}
+  - name: '13d: buy closes beyond opposite CR edge without hitting stop'
+    side: buy
+    bars: [[4070, 4079, 4069, 4079], [4079, 4080, 4061.8, 4061.9]]
+    expected:
+      state: invalidated
+      state_detail.invalidation_reason: closed_beyond_opposite_cr_edge
+      last_close_vs_zn: beyond_cr_opposite_side
+  - name: '15: stop first when T1 and stop are both touched'
+    side: buy
+    bars: [[4070, 4079, 4069, 4079], [4079, 4086, 4061.7, 4079]]
+    expected: {state: invalidated, state_detail.invalidation_reason: stop_level_hit, events: [trigger_close_beyond_zn, stop_level_hit]}
+  - name: '15: T1 then T2 are reached in order and recorded once'
+    side: buy
+    bars: [[4070, 4079, 4069, 4079], [4079, 4094, 4079, 4081], [4081, 4095, 4081, 4082]]
+    expected: {state: buy_triggered, events: [trigger_close_beyond_zn, tp1_reached, tp2_reached]}
+  - name: '16: close of an in-progress bar is ignored'
+    side: buy
+    asof: '2026-12-10T23:28:00Z'
+    bars: [[4069, 4073, 4069, 4072], [4072, 4080, 4072, 4079]]
+    expected: {state: buy_armed, trigger.occurred: false, events: [armed_entered_zn]}
+  - name: '17: gap opening through ZN with a close inside ZN'
+    side: buy
+    bars: [[4066, 4070, 4066, 4069], [4080, 4081, 4075, 4075]]
+    warnings: [gap_through_zn]
+    expected: {state: buy_armed, trigger.occurred: false, events: [wick_beyond_zn_outer_edge, armed_entered_zn]}
+  - name: '17: next sell candle confirms the gap by closing beyond ZN'
+    side: sell
+    bars: [[4066, 4066, 4062, 4063], [4052, 4057, 4051, 4056], [4056, 4056, 4052, 4053]]
+    warnings: [gap_through_zn]
+    expected: {state: sell_triggered, trigger.bar_open_utc: '2026-12-10T23:30:00Z'}

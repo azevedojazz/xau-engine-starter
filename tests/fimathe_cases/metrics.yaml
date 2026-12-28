@@ -1,0 +1,135 @@
+cases:
+  - name: '14: 49.9 percent consumed with ATR-only late warning'
+    side: buy
+    params: {point: 0.001, digits: 3}
+    inputs: {atr_m15: 2}
+    bars: [[4070, 4081.992, 4070, 4079]]
+    warnings: [late_atr]
+    expected:
+      consumed: {from_level: 4078, extreme_since_trigger: 4081.992, trigger_close_consumed_pct: 12.5, expansion1_consumed_pct: 49.9, current_expansion1_consumed_pct: 12.5, late_threshold_pct: 50, late_flag: false, distance_since_trigger_atr_m15: 2}
+  - name: '14: 50 percent consumed is not late'
+    side: buy
+    bars: [[4070, 4082, 4070, 4079]]
+    expected: {consumed.expansion1_consumed_pct: 50, consumed.late_flag: false, consumed.from_level: 4078}
+  - name: '14: 50.1 percent consumed is late for sell'
+    side: sell
+    params: {point: 0.001, digits: 3}
+    bars: [[4062, 4062, 4049.992, 4053]]
+    expected: {consumed.expansion1_consumed_pct: 50.1, consumed.late_flag: true, consumed.from_level: 4054}
+  - name: '14: over 100 percent survives and uses historical ATR'
+    side: sell
+    bars: [[4062, 4062, 4052, 4053], [4053, 4053, 4044, 4047]]
+    atr_by_close: {'2026-12-10T23:15:00Z': 5}
+    inputs: {atr_m15: 20}
+    warnings: [late_atr, cr_size_outside_soft_bounds]
+    expected:
+      state: sell_triggered
+      trigger.close_beyond_level_atr_m15: 0.2
+      consumed.expansion1_consumed_pct: 125
+      consumed.late_flag: true
+      consumed.distance_since_trigger_atr_m15: 2
+  - name: '14: no consumed fraction before a trigger'
+    side: sell
+    bars: [[4062, 4062, 4044, 4055]]
+    expected: {state: sell_armed, consumed.expansion1_consumed_pct: missing, consumed.late_flag: missing}
+  - name: '20: wide spread and explicit take offset'
+    side: buy
+    params: {stop_buffer: 1.5, take_offset: 0.2}
+    inputs: {spread: 2, reference_entry: 4079.8, user_stop: 4059.1, user_target: 4094}
+    warnings: [spread_warn]
+    expected:
+      stop_suggestion.buffer: 3
+      stop_suggestion.price: 4059
+      expansions.0.to: 4086
+      targets.0.price: 4085.8
+      targets.1.price: 4093.8
+      user_plan_compare.stop: {price: 4059.1, difference_from_suggestion: 0.1}
+      user_plan_compare.target: {price: 4094, difference_from_t1: 8.2, difference_from_t2: 0.2}
+  - name: '20: exact spread threshold does not warn'
+    side: sell
+    inputs: {spread: 1.2}
+    expected: {stop_suggestion.price: 4071.2, stop_suggestion.buffer: 1.2}
+  - name: '20: missing spread falls back to configured buffer'
+    side: sell
+    params: {buffer_fallback: 0.45, take_offset: 0.3}
+    inputs: {spread: missing}
+    warnings: [stop_buffer_fallback]
+    expected:
+      stop_suggestion.price: 4070.45
+      stop_suggestion.buffer: 0.45
+      param_status.buffer_fallback: decisao_de_projeto
+      targets.0.price: 4046.3
+      targets.1.price: 4038.3
+  - name: Auto at midpoint is ambiguous and exposes the inclusive lower bucket
+    bars: [[4066, 4066, 4066, 4066]]
+    expected:
+      side_resolved: missing
+      state: waiting
+      last_close_vs_zn: inside_cr_below_50
+      last_close_vs_50: {price: 4066, side: at, distance: 0, confirms_side: missing}
+      zn.zn_side: missing
+      targets: []
+  - name: Auto inside upper CR is buy
+    bars: [[4067, 4068, 4067, 4067]]
+    inputs: {h1_trend_state: range}
+    expected: {side_resolved: buy, state: waiting, last_close_vs_50.confirms_side: true, cr.checks.h1_alignment: neutral}
+  - name: Auto below CR is sell with confirming midpoint
+    bars: [[4063, 4063, 4061, 4061]]
+    inputs: {h1_trend_state: down}
+    expected: {side_resolved: sell, state: sell_armed, last_close_vs_50.confirms_side: true, cr.checks.h1_alignment: aligned}
+  - name: Auto above CR is buy even if fatiar moves the CR midpoint
+    params: {slicing_threshold_usd: 1}
+    bars: [[4067, 4071, 4067, 4071]]
+    expected: {side_resolved: buy, state: buy_armed, slice_50: 4068, slicing.applied: true}
+  - name: Touches count contiguous visits and split on a time gap
+    side: buy
+    bar_minutes: [-10080, 0, 15, 45, 60, 75, 90, 105]
+    bars: [[4067, 4070, 4065, 4067], [4067, 4070, 4062, 4067], [4067, 4070, 4062, 4067], [4067, 4070, 4062, 4067], [4067, 4069, 4063, 4067], [4067, 4070, 4062, 4070], [4067, 4070, 4062, 4062], [4067, 4070.2, 4061.8, 4067]]
+    inputs: {atr_m15: 1}
+    warnings: [cr_size_outside_soft_bounds]
+    expected:
+      cr.touches_high.count: 3
+      cr.touches_low.count: 3
+      cr.checks.size_in_soft_bounds: false
+      cr.checks.warnings: [cr_size_outside_soft_bounds]
+      state: waiting
+  - name: A manual stop uses the supplied price and no spread buffer
+    side: buy
+    params: {stop_rule: manual, targets_origin: reference_entry}
+    inputs: {user_stop: 4079, reference_entry: 4079, spread: missing}
+    expected:
+      stop_suggestion.price: 4079
+      stop_suggestion.rule: manual
+      stop_suggestion.buffer: missing
+      targets.0.price: 4087
+      targets.0.rr_from_ref: missing
+      targets.0.rr_from_zn_outer_edge: missing
+  - name: Origin requiring an absent reference leaves projections empty
+    side: buy
+    params: {stop_rule: manual, targets_origin: reference_entry}
+    inputs: {user_target: 4080}
+    expected:
+      stop_suggestion.price: missing
+      targets: []
+      expansions: []
+      user_plan_compare.target: {price: 4080, difference_from_t1: missing, difference_from_t2: missing}
+  - name: CR-adjacent stop and CR-origin targets are available
+    side: sell
+    params: {stop_rule: inside_cr_edge, targets_origin: cr_edge, slice_50_filter: 'off'}
+    cr: {cr_price_basis: wick}
+    bars: [[4066, 4067, 4065, 4065]]
+    expected:
+      marking.price_basis: wick
+      stop_suggestion.anchor: cr_low
+      stop_suggestion.price: 4062.3
+      expansions.0.from: 4062
+      targets.0.price: 4054
+      last_close_vs_50: {price: 4066, side: missing, distance: missing, confirms_side: missing}
+  - name: ZN-midpoint stop is rounded on the broker price grid
+    side: buy
+    params: {stop_rule: zn_mid, stop_buffer: 0.05}
+    expected:
+      stop_suggestion.anchor: zn_50
+      stop_suggestion.anchor_price: 4074
+      stop_suggestion.buffer: 0.02
+      stop_suggestion.price: 4073.98

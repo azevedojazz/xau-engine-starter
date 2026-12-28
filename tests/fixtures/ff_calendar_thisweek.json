@@ -1,0 +1,74 @@
+[
+  {
+    "title": "Unemployment Claims",
+    "country": "USD",
+    "date": "2026-12-10T08:30:00-05:00",
+    "impact": "High",
+    "forecast": "220K",
+    "previous": "210K"
+  },
+  {
+    "title": "Unemployment Claims",
+    "country": "USD",
+    "date": "2026-12-10T08:30:00-05:00",
+    "impact": "High",
+    "forecast": "220K",
+    "previous": "210K"
+  },
+  {
+    "title": "CPI m/m",
+    "country": "USD",
+    "date": "2026-07-15T08:30:00-04:00",
+    "impact": "High",
+    "forecast": "0.2%",
+    "previous": "0.1%"
+  },
+  {
+    "title": "ECB Press Conference",
+    "country": "EUR",
+    "date": "2026-12-11T14:45:00+01:00",
+    "impact": "High",
+    "forecast": "",
+    "previous": ""
+  },
+  {
+    "title": "Bank Holiday",
+    "country": "JPY",
+    "date": "All Day",
+    "impact": "Holiday",
+    "forecast": "",
+    "previous": ""
+  },
+  {
+    "title": "Tentative Speech",
+    "country": "GBP",
+    "date": "Tentative",
+    "impact": "Low",
+    "forecast": "",
+    "previous": ""
+  },
+  {
+    "title": "Retail Sales m/m",
+    "country": "USD",
+    "date": "2026-12-11T08:30:00-05:00",
+    "impact": "High",
+    "forecast": "0.3%",
+    "previous": "0.2%"
+  },
+  {
+    "title": "ANZ Commodity Prices m/m",
+    "country": "NZD",
+    "date": "2026-12-09T01:00:00-05:00",
+    "impact": "Low",
+    "forecast": "",
+    "previous": "1.2%"
+  },
+  {
+    "title": "ANZ Commodity Prices m/m",
+    "country": "NZD",
+    "date": "2026-12-09T01:00:00-05:00",
+    "impact": "Low",
+    "forecast": "",
+    "previous": "1.2%"
+  }
+]

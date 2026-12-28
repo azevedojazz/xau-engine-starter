@@ -1,0 +1,32 @@
+* { box-sizing: border-box }
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: radial-gradient(ellipse at top, #172338, #0A0E17 68%);
+  color: #f5f7fb;
+  color-scheme: dark;
+  font: 500 15px/1.5 system-ui, sans-serif;
+}
+main {
+  width: min(100%, 400px);
+  padding: clamp(24px, 7vw, 40px);
+  background: #111927;
+  border: 1px solid #283446;
+  border-radius: 20px;
+  box-shadow: 0 24px 80px #0004;
+}
+img { display: block; margin: auto }
+h1 { margin: 16px 0 28px; text-align: center; font-size: 26px; letter-spacing: -.6px }
+button, #password { width: 100%; border-radius: 10px; padding: 14px; font: inherit; font-size: 16px }
+#password { margin-top: 8px; border: 1px solid #435169; background: #0A0E17 }
+:focus-visible { outline: 2px solid #F0C36D; outline-offset: 2px }
+.remember { display: flex; gap: 10px; align-items: center; margin: 20px 0 26px; color: #c8d2e2; cursor: pointer; font-size: 14px }
+[type=checkbox] { margin: 0; width: 17px; height: 17px; accent-color: #F0C36D }
+button { border: none; background: #F0C36D; color: #15110c; font-weight: 700; cursor: pointer }
+button:hover { background: #ffda91 }
+p { color: #ffaaa6; font-size: 14px }
+p:empty { display: none }

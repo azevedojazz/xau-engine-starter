@@ -1,0 +1,11 @@
+# event_risk.v1 — parâmetros do score news_risk.score_1_5 (brief §6.2.5)
+# Cada janela documenta a semântica exata do intervalo (fechado/aberto).
+version: event_risk.v1
+other_high_currencies: [EUR, GBP, JPY, CNY]
+windows:
+  score5_usd_high: [-15, 30]           # [-15, 30] — closed on both ends
+  score4_usd_high_ahead: [30, 120]     # (30, 120] — left open, right closed
+  score4_usd_high_behind: [-60, -15]   # [-60, -15) — left closed, right open
+  score3_usd_high_ahead: [120, 240]    # (120, 240] — left open, right closed
+  score3_usd_medium: [-15, 30]         # [-15, 30] — closed on both ends
+  score2_usd_medium_ahead: [30, 240]   # (30, 240] — left open, right closed
